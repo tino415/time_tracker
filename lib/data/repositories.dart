@@ -78,7 +78,7 @@ abstract class ChangeRepository {
   /// One-shot read of the same rows, newest first. Edits that need a boundary's
   /// *neighbours* (moving one, merging into the previous block) read this rather
   /// than racing the stream.
-  Future<List<ActivityChange>> loadChanges();
+  Future<List<ActivityChange>> loadChanges({int? limit});
 
   /// The current (latest) change — its set is what's tracking now.
   Future<ActivityChange?> currentChange();
@@ -134,6 +134,11 @@ abstract class ChangeRepository {
   /// newer edit of that boundary, and refused for the earliest boundary, which
   /// has no block before it to merge into. Returns whether it was adopted.
   Future<bool> applyRelayedDelete({required String changeSyncId, required int version});
+
+  /// Soft-delete the live boundaries in [from]..[to] that the peer's snapshot
+  /// no longer has, except [keep]. A watch-only adoption: no version bump and
+  /// nothing to push back.
+  Future<void> dropChangesThePeerLacks({required DateTime from, required DateTime to, required Set<String> keep});
 
   /// One change by its id, or null. Callers that need a row's *version* — the
   /// relay puts it on the wire — read it here rather than scanning
@@ -220,4 +225,6 @@ abstract class ChangeRepository {
 
   /// The activity ids active from [changeId].
   Future<List<String>> activityIdsForChange(String changeId);
+
+  Future<Map<String, List<String>>> activityIdsForChanges(List<String> changeIds);
 }

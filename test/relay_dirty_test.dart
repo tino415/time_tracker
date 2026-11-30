@@ -8,7 +8,7 @@
 // from the phone either way — so nothing observable was wrong, which is exactly
 // why it needed a test that looks at the flag rather than at behaviour.
 //
-// `applyPeerCurrentBlock` already followed this rule ("adopting a peer's state
+// `applyPeerBlock` already followed this rule ("adopting a peer's state
 // is not a local edit"); these pin the two paths that did not.
 
 import 'package:drift/drift.dart' show Value;

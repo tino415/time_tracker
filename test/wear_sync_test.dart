@@ -1419,6 +1419,35 @@ void main() {
       expect(current.comment, 'vendor call');
     });
 
+    test('a block merged away on the phone leaves the watch at the next snapshot', () async {
+      final later = await phoneChanges.switchTo(email.syncId, at: start.add(const Duration(minutes: 80)));
+      await phoneBridge.receive(const SnapshotRequest());
+      await deliverToWatch();
+      expect((await changes.changeById(callChange.syncId))!.deletedAt, isNull);
+
+      await phoneChanges.deleteChange(callChange.syncId);
+      await phoneBridge.receive(const SnapshotRequest());
+      await deliverToWatch();
+
+      final dropped = (await changes.changeById(callChange.syncId))!;
+      expect(dropped.deletedAt, isNotNull);
+      expect(dropped.dirty, isFalse);
+      expect([for (final c in await changes.loadChanges()) c.syncId], [later.syncId, emailChange.syncId]);
+    });
+
+    test('a boundary the watch still has parked survives a snapshot that lacks it', () async {
+      bridge.deliverable = false;
+      await watch.requestSwitch(call.syncId, at: start.add(const Duration(minutes: 30)));
+      final parked = (await changes.loadChanges()).firstWhere(
+        (c) => c.changedAt == start.add(const Duration(minutes: 30)),
+      );
+
+      await phoneBridge.receive(const SnapshotRequest());
+      await deliverToWatch();
+
+      expect((await changes.changeById(parked.syncId))!.deletedAt, isNull);
+    });
+
     test('the earliest boundary is never merged away by a relay', () async {
       final adopted = await phoneChanges.applyRelayedDelete(
         changeSyncId: emailChange.syncId,

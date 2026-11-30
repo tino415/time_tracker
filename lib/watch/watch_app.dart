@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/database.dart' show Activity;
 import '../data/manual_sync.dart';
+import '../data/newest_blocks.dart';
 import '../data/providers.dart';
 import '../data/sync_service.dart';
 import '../data/wear_sync.dart';
@@ -148,7 +149,6 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         : null;
 
     final unnamedRunning = current != null && isUnsortedSet(current.activities);
-    final blocks = ref.watch(blocksProvider);
 
     // Every pane but home edits the running block, and the swap pane names it
     // from activities.first — so an empty set is as unusable as no block at all,
@@ -207,7 +207,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
                 // that", so the thing being changed has to stay in view.
                 if (fixedTop != null) ...[fixedTop, const SizedBox(height: 8)],
                 Expanded(
-                  child: _body(pane, current, editable, bookmarked, currentId, unnamedRunning, blocks),
+                  child: _body(pane, current, editable, bookmarked, currentId, unnamedRunning),
                 ),
               ],
             ),
@@ -259,15 +259,14 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
     List<Activity> bookmarked,
     String? currentId,
     bool unnamedRunning,
-    List<Block> blocks,
   ) {
     switch (pane) {
       case _WatchPane.home:
         return _switchList(current, editable, unnamedRunning, bookmarked, currentId);
       case _WatchPane.recent:
-        return _recentBody(blocks);
+        return _recentBody();
       case _WatchPane.menu:
-        return _menu(current!, _blockBefore(current, blocks));
+        return _menu(current!);
       case _WatchPane.editStart:
         return _startTimeBody(current!);
       case _WatchPane.swap:
@@ -303,9 +302,8 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         // cannot promise a menu that will not open.
         _NowHero(key: const ValueKey('hero'), current: current, menuHint: editable),
         const SizedBox(height: 8),
-        // Half tiles, so the bookmarks below stay where they were before recent
-        // existed. Recent is drawn as a menu row: it opens a pane and writes
-        // nothing.
+        // Half tiles, so the bookmarks below keep their place on screen. Recent
+        // is drawn as a menu row: it opens a pane and writes nothing.
         Row(
           children: [
             Expanded(
@@ -373,7 +371,8 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
   /// What can be done to the running block. Rows navigate rather than change
   /// anything, so unlike the tiles they act on the first tap. The merge tile
   /// is the exception, and is shaped and armed like a tile for that reason.
-  Widget _menu(Block current, Block? previous) {
+  Widget _menu(Block current) {
+    final previous = _blockBefore(current, ref.watch(newestBlocksProvider).valueOrNull ?? const []);
     return ListView(
       padding: _bodyPadding,
       children: [
@@ -416,9 +415,10 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
 
   /// Blocks to go back to. A second tap opens a new block from now with that
   /// block's activity and note, and goes home, where the new block shows.
-  Widget _recentBody(List<Block> blocks) {
+  Widget _recentBody() {
     final t = neo(context);
-    final recent = recentBlocks(blocks);
+    final blocks = ref.watch(newestBlocksProvider);
+    final recent = recentBlocks(blocks.valueOrNull ?? const []);
 
     return ListView(
       padding: _bodyPadding,
@@ -445,7 +445,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
           ),
           const SizedBox(height: 6),
         ],
-        if (recent.isEmpty)
+        if (blocks.hasValue && recent.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
@@ -466,7 +466,8 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
     return note == null || note.isEmpty ? when : '$when · ✎ $note';
   }
 
-  String _blockName(Block block) => block.activities.map((a) => a.name).join(' + ');
+  String _blockName(Block block) =>
+      block.activities.isEmpty ? kUnsortedName : block.activities.map((a) => a.name).join(' + ');
 
   Color _blockColor(Block block) =>
       parseHexColor(block.activities.firstOrNull?.color ?? kUnsortedColor);
@@ -474,8 +475,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
   /// The block before [current] on the timeline, read by id rather than by
   /// position: the timeline and the current block come from different streams
   /// and can be a frame apart.
-  Block? _blockBefore(Block? current, List<Block> blocks) {
-    if (current == null) return null;
+  Block? _blockBefore(Block current, List<Block> blocks) {
     final i = blocks.indexWhere((b) => b.change.syncId == current.change.syncId);
     return i >= 0 && i + 1 < blocks.length ? blocks[i + 1] : null;
   }

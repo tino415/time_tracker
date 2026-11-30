@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -9,6 +10,7 @@ import '../domain/unsorted.dart';
 import '../domain/wear_protocol.dart';
 import 'database.dart' show Activity;
 import 'manual_sync.dart';
+import 'newest_blocks.dart';
 import 'providers.dart';
 import 'repositories.dart';
 import 'sync_service.dart';
@@ -365,6 +367,7 @@ class WearSyncService {
             comment: current.comment,
           );
         }
+        await _dropBoundariesThePhoneMerged(past, current);
 
       case SwitchRequest(:final changeSyncId, :final activityId, :final at, :final comment):
         // Applied on whichever side receives it. In practice that is the phone,
@@ -453,27 +456,20 @@ class WearSyncService {
     );
   }
 
-  /// The most blocks a snapshot reaches back, so a long run of repeats cannot
-  /// grow a message that goes out on every switch.
-  static const _pastReach = 40;
+  /// What the past blocks may take of a snapshot, well under the Data Layer's
+  /// message limit, so long notes cannot stop the snapshot from going out.
+  static const _pastBudget = 64 * 1024;
 
   /// The finished blocks from the previous one back to the oldest the recent
   /// list names, every block in between included, so the ends the watch derives
   /// are the ones this device has.
   Future<List<PastBlock>> _pastBlocks(List<Activity> all) async {
-    final window = (await _changes.loadChanges()).take(_pastReach + 1).toList();
-    final blocks = deriveBlocks(
-      changes: window,
-      activityIdsByChange: {
-        for (final c in window) c.syncId: await _changes.activityIdsForChange(c.syncId),
-      },
-      activitiesById: {for (final a in all) a.syncId: a},
-    );
+    final blocks = await loadNewestBlocks(_changes, all);
     if (blocks.length < 2) return const [];
 
     final oldestListed = recentBlocks(blocks).where((b) => !b.isOpen).lastOrNull;
     final reach = oldestListed == null ? 1 : blocks.indexOf(oldestListed);
-    return [
+    final past = [
       for (final block in blocks.sublist(1, reach + 1))
         PastBlock(
           changeId: block.change.syncId,
@@ -483,7 +479,14 @@ class WearSyncService {
           comment: block.comment,
         ),
     ];
+    while (past.length > 1 && _encodedSize(past) > _pastBudget) {
+      past.removeLast();
+    }
+    return past;
   }
+
+  int _encodedSize(List<PastBlock> past) =>
+      utf8.encode(jsonEncode([for (final b in past) b.toPayload()])).length;
 
   WearActivity _wearActivity(Activity a) =>
       WearActivity(syncId: a.syncId, name: a.name, color: a.color);
@@ -507,6 +510,31 @@ class WearSyncService {
       at: startedAt,
       version: version,
       comment: comment,
+    );
+  }
+
+  /// Watch side: the snapshot carries every boundary between its oldest past
+  /// block and its current one, so a boundary in that span it lacks was merged
+  /// away on the phone. The exception is a boundary of this watch's own whose
+  /// relay is still parked in the outbox.
+  Future<void> _dropBoundariesThePhoneMerged(List<PastBlock> past, CurrentBlock? current) async {
+    if (past.isEmpty) return;
+    final parked = {
+      for (final entry in await _outbox.pending())
+        if (WearOutboxStore.decode(entry)
+            case SwitchRequest(:final changeSyncId) ||
+                AssignRequest(:final changeSyncId) ||
+                RetimeRequest(:final changeSyncId))
+          changeSyncId,
+    };
+    await _changes.dropChangesThePeerLacks(
+      from: past.last.startedAt,
+      to: current?.startedAt ?? past.first.startedAt,
+      keep: {
+        ...parked,
+        for (final block in past) block.changeId,
+        if (current != null) current.changeId,
+      },
     );
   }
 

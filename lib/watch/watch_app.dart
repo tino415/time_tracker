@@ -11,6 +11,7 @@ import '../data/sync_service.dart';
 import '../data/wear_sync.dart';
 import '../build_info.dart';
 import '../domain/block.dart';
+import '../domain/recent_blocks.dart';
 import '../domain/reporting.dart';
 import '../domain/unsorted.dart';
 import '../domain/wear_protocol.dart';
@@ -52,11 +53,11 @@ const _confirmWindow = Duration(seconds: 4);
 
 /// What fills the shell. One at a time, and only [_WatchPane.home] survives
 /// having nothing to track.
-enum _WatchPane { home, menu, editStart, swap }
+enum _WatchPane { home, recent, menu, editStart, swap }
 
 /// Where a left-to-right swipe lands from each pane. Home is the floor.
 _WatchPane _paneBehind(_WatchPane pane) => switch (pane) {
-  _WatchPane.home || _WatchPane.menu => _WatchPane.home,
+  _WatchPane.home || _WatchPane.recent || _WatchPane.menu => _WatchPane.home,
   _WatchPane.editStart || _WatchPane.swap => _WatchPane.menu,
 };
 
@@ -147,6 +148,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         : null;
 
     final unnamedRunning = current != null && isUnsortedSet(current.activities);
+    final blocks = ref.watch(blocksProvider);
 
     // Every pane but home edits the running block, and the swap pane names it
     // from activities.first — so an empty set is as unusable as no block at all,
@@ -205,7 +207,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
                 // that", so the thing being changed has to stay in view.
                 if (fixedTop != null) ...[fixedTop, const SizedBox(height: 8)],
                 Expanded(
-                  child: _body(pane, current, editable, bookmarked, currentId, unnamedRunning),
+                  child: _body(pane, current, editable, bookmarked, currentId, unnamedRunning, blocks),
                 ),
               ],
             ),
@@ -224,17 +226,22 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         velocity.abs() >= _swipeVelocity && dx.abs() >= _swipeFloor && velocity.sign == dx.sign;
     if (!far && !flicked) return;
 
-    if (dx < 0) {
-      if (_pane == _WatchPane.home && editable) _show(_WatchPane.menu);
-    } else {
-      _back();
-    }
+    // The menu lies to the right of home and recent to its left, so each swipe
+    // either goes one pane further in or comes back towards home.
+    final leftward = dx < 0;
+    final next = switch (_pane) {
+      _WatchPane.home when !editable => null,
+      _WatchPane.home => leftward ? _WatchPane.menu : _WatchPane.recent,
+      _WatchPane.recent => leftward ? _WatchPane.home : null,
+      final pane => leftward ? null : _paneBehind(pane),
+    };
+    if (next != null) _show(next);
   }
 
   /// Null where the pane wants nothing pinned and scrolls everything instead.
   Widget? _fixedTop(_WatchPane pane, Block? current, bool editable) {
     switch (pane) {
-      case _WatchPane.home:
+      case _WatchPane.home || _WatchPane.recent:
         return null;
       case _WatchPane.menu:
         return _NowHero(key: const ValueKey('hero'), current: current, menuHint: false);
@@ -252,12 +259,15 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
     List<Activity> bookmarked,
     String? currentId,
     bool unnamedRunning,
+    List<Block> blocks,
   ) {
     switch (pane) {
       case _WatchPane.home:
         return _switchList(current, editable, unnamedRunning, bookmarked, currentId);
+      case _WatchPane.recent:
+        return _recentBody(blocks);
       case _WatchPane.menu:
-        return _menu();
+        return _menu(current!, _blockBefore(current, blocks));
       case _WatchPane.editStart:
         return _startTimeBody(current!);
       case _WatchPane.swap:
@@ -293,21 +303,42 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         // cannot promise a menu that will not open.
         _NowHero(key: const ValueKey('hero'), current: current, menuHint: editable),
         const SizedBox(height: 8),
-        _ActivityTile(
-          // Keyed by identity, not label, so a test can find the tile without
-          // depending on wording — and without matching the same name in the
-          // hero above it.
-          key: const ValueKey('tile-$kUnsortedActivityId'),
-          name: unnamedRunning ? 'start another' : 'start now',
-          color: parseHexColor(kUnsortedColor),
-          // Deliberately enabled while an unnamed block runs: two in a row are
-          // two different things to name later, not one long one.
-          selected: false,
-          armed: _armed == kUnsortedActivityId,
-          onTap: () {
-            if (!_confirm(kUnsortedActivityId)) return;
-            ref.read(wearSyncProvider).startUnsorted();
-          },
+        // Half tiles, so the bookmarks below stay where they were before recent
+        // existed. Recent is drawn as a menu row: it opens a pane and writes
+        // nothing.
+        Row(
+          children: [
+            Expanded(
+              child: _ActivityTile(
+                // Keyed by identity, not label, so a test can find the tile
+                // without depending on wording — and without matching the same
+                // name in the hero above it.
+                key: const ValueKey('tile-$kUnsortedActivityId'),
+                name: unnamedRunning ? 'start another' : 'start now',
+                color: parseHexColor(kUnsortedColor),
+                shrinkName: true,
+                // Deliberately enabled while an unnamed block runs: two in a row
+                // are two different things to name later, not one long one.
+                selected: false,
+                armed: _armed == kUnsortedActivityId,
+                onTap: () {
+                  if (!_confirm(kUnsortedActivityId)) return;
+                  ref.read(wearSyncProvider).startUnsorted();
+                },
+              ),
+            ),
+            if (editable) ...[
+              const SizedBox(width: 6),
+              Expanded(
+                child: _MenuRow(
+                  key: const ValueKey('open-recent'),
+                  label: 'recent',
+                  height: 44,
+                  onTap: () => _show(_WatchPane.recent),
+                ),
+              ),
+            ],
+          ],
         ),
         const SizedBox(height: 6),
         for (final a in bookmarked) ...[
@@ -340,8 +371,9 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
   }
 
   /// What can be done to the running block. Rows navigate rather than change
-  /// anything, so unlike the tiles they act on the first tap.
-  Widget _menu() {
+  /// anything, so unlike the tiles they act on the first tap. The merge tile
+  /// is the exception, and is shaped and armed like a tile for that reason.
+  Widget _menu(Block current, Block? previous) {
     return ListView(
       padding: _bodyPadding,
       children: [
@@ -357,6 +389,22 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
           onTap: () => _show(_WatchPane.swap),
         ),
         const SizedBox(height: 6),
+        if (previous != null) ...[
+          _ActivityTile(
+            key: const ValueKey('menu-merge'),
+            verb: 'MERGE INTO',
+            name: _blockName(previous),
+            color: _blockColor(previous),
+            selected: false,
+            armed: _armed == 'merge',
+            onTap: () {
+              if (!_confirm('merge')) return;
+              ref.read(wearSyncProvider).requestMerge(current.change.syncId);
+              _show(_WatchPane.home);
+            },
+          ),
+          const SizedBox(height: 6),
+        ],
         // The one row here that does not edit the running block. It sits with
         // the others because this is where the watch's actions live, and home is
         // for switching — the cost is that the menu only opens while something
@@ -364,6 +412,72 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         const _SyncRow(),
       ],
     );
+  }
+
+  /// Blocks to go back to. A second tap opens a new block from now with that
+  /// block's activity and note, and goes home, where the new block shows.
+  Widget _recentBody(List<Block> blocks) {
+    final t = neo(context);
+    final recent = recentBlocks(blocks);
+
+    return ListView(
+      padding: _bodyPadding,
+      children: [
+        Text(
+          'back to',
+          textAlign: TextAlign.center,
+          style: mono(context, size: 10, weight: FontWeight.w700, color: t.muted, spacing: 1),
+        ),
+        const SizedBox(height: 6),
+        for (final block in recent) ...[
+          _ActivityTile(
+            key: ValueKey('recent-${block.change.syncId}'),
+            name: _blockName(block),
+            sub: _recentDetail(block),
+            color: _blockColor(block),
+            selected: block.isOpen,
+            armed: _armed == 'recent-${block.change.syncId}',
+            onTap: () {
+              if (!_confirm('recent-${block.change.syncId}')) return;
+              ref.read(wearSyncProvider).requestResume(block);
+              _show(_WatchPane.home);
+            },
+          ),
+          const SizedBox(height: 6),
+        ],
+        if (recent.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'nothing recent',
+              textAlign: TextAlign.center,
+              style: mono(context, size: 9, weight: FontWeight.w700, color: t.muted),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// When the block ended, or that it still runs, then the start of its note.
+  String _recentDetail(Block block) {
+    final end = block.end;
+    final when = end == null ? 'running' : formatTimeOfDay(end);
+    final note = block.comment;
+    return note == null || note.isEmpty ? when : '$when · ✎ $note';
+  }
+
+  String _blockName(Block block) => block.activities.map((a) => a.name).join(' + ');
+
+  Color _blockColor(Block block) =>
+      parseHexColor(block.activities.firstOrNull?.color ?? kUnsortedColor);
+
+  /// The block before [current] on the timeline, read by id rather than by
+  /// position: the timeline and the current block come from different streams
+  /// and can be a frame apart.
+  Block? _blockBefore(Block? current, List<Block> blocks) {
+    if (current == null) return null;
+    final i = blocks.indexWhere((b) => b.change.syncId == current.change.syncId);
+    return i >= 0 && i + 1 < blocks.length ? blocks[i + 1] : null;
   }
 
   /// Nudge the running block's start. The clock above is fixed and reads the
@@ -716,14 +830,19 @@ class _SyncRow extends ConsumerWidget {
 /// One way further in. Shaped unlike [_ActivityTile] on purpose: a row that only
 /// navigates must not read like one that changes what is recorded.
 class _MenuRow extends StatelessWidget {
-  const _MenuRow({super.key, required this.label, required this.onTap});
+  const _MenuRow({super.key, required this.label, required this.onTap, this.height});
 
   final String label;
   final VoidCallback onTap;
 
+  /// Fixed only where the row sits beside a tile and has to match its height.
+  final double? height;
+
   @override
   Widget build(BuildContext context) {
-    return NeoPressable(
+    return SizedBox(
+      height: height,
+      child: NeoPressable(
       shadowOffset: 3,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
       onTap: onTap,
@@ -740,6 +859,7 @@ class _MenuRow extends StatelessWidget {
           Text('›', style: mono(context, size: 12, weight: FontWeight.w800)),
         ],
       ),
+      ),
     );
   }
 }
@@ -754,6 +874,9 @@ class _ActivityTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.armed = false,
+    this.sub,
+    this.verb,
+    this.shrinkName = false,
   });
 
   final String name;
@@ -763,6 +886,17 @@ class _ActivityTile extends StatelessWidget {
 
   /// Tapped once and waiting for confirmation.
   final bool armed;
+
+  /// A small muted line under the name.
+  final String? sub;
+
+  /// A small green line over the name, saying what the tap does to it, kept
+  /// apart from a name that could read as a verb itself.
+  final String? verb;
+
+  /// Scale the name down to fit rather than cut it, for a half-width tile whose
+  /// whole label is the instruction.
+  final bool shrinkName;
 
   @override
   Widget build(BuildContext context) {
@@ -787,19 +921,7 @@ class _ActivityTile extends StatelessWidget {
           children: [
             Container(width: 6, height: 22, color: armed ? t.brandInk : color),
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                armed ? 'tap again' : name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mono(
-                  context,
-                  size: 13,
-                  weight: armed || selected ? FontWeight.w800 : FontWeight.w700,
-                  color: armed ? t.brandInk : t.ink,
-                ),
-              ),
-            ),
+            Expanded(child: _content(context)),
             if (armed)
               Text(
                 '✓',
@@ -812,6 +934,50 @@ class _ActivityTile extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context) {
+    final t = neo(context);
+    if (armed) return _fitted(_label(context, 'tap again'));
+    final label = _label(context, name);
+    if (sub == null && verb == null) return _fitted(label);
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (verb != null) _small(context, verb!, t.brand, spacing: 1),
+        label,
+        if (sub != null) _small(context, sub!, t.muted),
+      ],
+    );
+  }
+
+  Widget _fitted(Widget label) => shrinkName
+      ? FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: label)
+      : label;
+
+  Widget _small(BuildContext context, String text, Color color, {double? spacing}) => Text(
+    text,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: mono(context, size: 9, weight: FontWeight.w800, color: color, spacing: spacing),
+  );
+
+  Widget _label(BuildContext context, String text) {
+    final t = neo(context);
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: mono(
+        context,
+        size: 13,
+        weight: armed || selected ? FontWeight.w800 : FontWeight.w700,
+        color: armed ? t.brandInk : t.ink,
+        height: armed || (sub == null && verb == null) ? null : 1.15,
       ),
     );
   }

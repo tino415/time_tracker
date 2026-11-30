@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../domain/block.dart';
+import '../domain/recent_blocks.dart';
 import '../domain/unsorted.dart';
 import '../domain/wear_protocol.dart';
+import 'database.dart' show Activity;
 import 'manual_sync.dart';
 import 'providers.dart';
 import 'repositories.dart';
@@ -317,7 +320,12 @@ class WearSyncService {
         if (version <= await _syncStore.credentialVersion()) return;
         await _syncStore.adoptCredential(token, version);
 
-      case BookmarkSnapshot(:final activities, :final current, :final credentialVersion):
+      case BookmarkSnapshot(
+        :final activities,
+        :final current,
+        :final past,
+        :final credentialVersion,
+      ):
         if (!_isWatch) return;
         _gotSnapshot = true;
         _snapshotRetry?.cancel();
@@ -332,26 +340,33 @@ class WearSyncService {
           await _requestCredential();
         }
         await _activities.applyBookmarkSnapshot(activities);
+        // Same change ids and instants as the phone's, so these reproduce its
+        // boundaries rather than inventing second ones, and the watch reads its
+        // recent list and the block to merge into from its own timeline.
+        for (final block in past) {
+          await _adoptPeerBlock(
+            changeId: block.changeId,
+            activities: block.activities,
+            startedAt: block.startedAt,
+            version: block.version,
+            comment: block.comment,
+          );
+        }
         if (current != null) {
-          // The tracked activity may not be bookmarked, so it needs a row of its
-          // own before the block can reference it.
-          await _activities.ensurePeerActivity(current.activity);
-          // Same change id and instant as the phone's, so this reproduces that
-          // boundary rather than inventing a second one.
-          //
           // Not applyRelayedSwitch: that skips a change it already has, which is
           // right for a one-off event but wrong for a snapshot. The same block
           // legitimately comes back re-pointed once the phone names it, and
           // skipping it leaves the watch stuck on "unnamed".
-          await _changes.applyPeerCurrentBlock(
-            changeSyncId: current.changeId,
-            activityId: current.activity.syncId,
-            at: current.startedAt,
+          await _adoptPeerBlock(
+            changeId: current.changeId,
+            activities: [current.activity],
+            startedAt: current.startedAt,
             version: current.version,
+            comment: current.comment,
           );
         }
 
-      case SwitchRequest(:final changeSyncId, :final activityId, :final at):
+      case SwitchRequest(:final changeSyncId, :final activityId, :final at, :final comment):
         // Applied on whichever side receives it. In practice that is the phone,
         // but the same handler on the watch makes a future phone → watch relay
         // work without new code.
@@ -359,12 +374,19 @@ class WearSyncService {
           changeSyncId: changeSyncId,
           activityId: activityId,
           at: at,
+          comment: comment,
         );
         if (opened) {
           await _activities.touchUsed(activityId, at, push: !_isWatch);
           // The peer's view of "what is tracking" just changed.
           if (!_isWatch) await _pushSnapshot(force: true);
         }
+
+      case MergeRequest(:final changeSyncId, :final version):
+        await _changes.applyRelayedDelete(changeSyncId: changeSyncId, version: version);
+        // Pushed whether or not it was adopted, as for AssignRequest below: a
+        // refusal is when the watch most needs this device's answer.
+        if (!_isWatch) await _pushSnapshot(force: true);
 
       case AssignRequest(:final changeSyncId, :final activityId, :final version):
         // Adopted by version rather than re-applied as a local edit. See
@@ -384,7 +406,7 @@ class WearSyncService {
       case RetimeRequest(:final changeSyncId, :final at, :final version):
         await _changes.applyRelayedRetime(changeSyncId: changeSyncId, at: at, version: version);
         // Same reasoning as above, and the mechanism that settles a
-        // disagreement: CurrentBlock carries startedAt, and applyPeerCurrentBlock
+        // disagreement: CurrentBlock carries startedAt, and applyPeerBlock
         // re-points and retimes the same change id, so a refused correction
         // comes back to the sender as this device's answer.
         if (!_isWatch) await _pushSnapshot(force: true);
@@ -397,8 +419,7 @@ class WearSyncService {
     final all = await _activities.loadActivities();
     final bookmarked = [
       for (final a in all)
-        if (a.bookmarked && a.deletedAt == null)
-          WearActivity(syncId: a.syncId, name: a.name, color: a.color),
+        if (a.bookmarked && a.deletedAt == null) _wearActivity(a),
     ];
 
     final change = await _changes.currentChange();
@@ -415,11 +436,8 @@ class WearSyncService {
             changeId: change.syncId,
             startedAt: change.changedAt,
             version: change.version,
-            activity: WearActivity(
-              syncId: tracked.syncId,
-              name: tracked.name,
-              color: tracked.color,
-            ),
+            activity: _wearActivity(tracked),
+            comment: change.comment,
           );
         }
       }
@@ -428,9 +446,67 @@ class WearSyncService {
     return BookmarkSnapshot(
       activities: bookmarked,
       current: current,
+      past: await _pastBlocks(all),
       // The number only. It is what lets the watch fetch a credential when there
       // is one to fetch, and stay silent when there is not.
       credentialVersion: await _syncStore.credentialVersion(),
+    );
+  }
+
+  /// The most blocks a snapshot reaches back, so a long run of repeats cannot
+  /// grow a message that goes out on every switch.
+  static const _pastReach = 40;
+
+  /// The finished blocks from the previous one back to the oldest the recent
+  /// list names, every block in between included, so the ends the watch derives
+  /// are the ones this device has.
+  Future<List<PastBlock>> _pastBlocks(List<Activity> all) async {
+    final window = (await _changes.loadChanges()).take(_pastReach + 1).toList();
+    final blocks = deriveBlocks(
+      changes: window,
+      activityIdsByChange: {
+        for (final c in window) c.syncId: await _changes.activityIdsForChange(c.syncId),
+      },
+      activitiesById: {for (final a in all) a.syncId: a},
+    );
+    if (blocks.length < 2) return const [];
+
+    final oldestListed = recentBlocks(blocks).where((b) => !b.isOpen).lastOrNull;
+    final reach = oldestListed == null ? 1 : blocks.indexOf(oldestListed);
+    return [
+      for (final block in blocks.sublist(1, reach + 1))
+        PastBlock(
+          changeId: block.change.syncId,
+          startedAt: block.start,
+          version: block.change.version,
+          activities: [for (final a in block.activities) _wearActivity(a)],
+          comment: block.comment,
+        ),
+    ];
+  }
+
+  WearActivity _wearActivity(Activity a) =>
+      WearActivity(syncId: a.syncId, name: a.name, color: a.color);
+
+  /// Watch side: a block from the phone's snapshot, written under the phone's
+  /// change id. Its activities may not be bookmarked, so each gets a row of its
+  /// own before the block can reference it.
+  Future<void> _adoptPeerBlock({
+    required String changeId,
+    required List<WearActivity> activities,
+    required DateTime startedAt,
+    required int? version,
+    required String? comment,
+  }) async {
+    for (final activity in activities) {
+      await _activities.ensurePeerActivity(activity);
+    }
+    await _changes.applyPeerBlock(
+      changeSyncId: changeId,
+      activityIds: [for (final a in activities) a.syncId],
+      at: startedAt,
+      version: version,
+      comment: comment,
     );
   }
 
@@ -474,18 +550,47 @@ class WearSyncService {
   /// out of range, then relayed under the id just minted. If the relay fails,
   /// the local row still carries that id, so a later sync reconciles rather
   /// than duplicating.
-  Future<void> requestSwitch(String activityId, {DateTime? at}) async {
+  Future<void> requestSwitch(String activityId, {DateTime? at, String? comment}) async {
     final changeSyncId = _uuid.v4();
     final when = at ?? DateTime.now();
 
-    await _changes.applyRelayedSwitch(changeSyncId: changeSyncId, activityId: activityId, at: when);
+    await _changes.applyRelayedSwitch(
+      changeSyncId: changeSyncId,
+      activityId: activityId,
+      at: when,
+      comment: comment,
+    );
     // Recorded, not pushed. What the watch knows of this activity came over the
     // relay, which carries name and colour and no more — so the row it holds is
     // a partial view, and offering it to the server would state the missing
     // fields (the parent link, above all) as this device's own fact.
     await _activities.touchUsed(activityId, when, push: !_isWatch);
 
-    await _relay(SwitchRequest(changeSyncId: changeSyncId, activityId: activityId, at: when));
+    await _relay(
+      SwitchRequest(
+        changeSyncId: changeSyncId,
+        activityId: activityId,
+        at: when,
+        comment: comment,
+      ),
+    );
+  }
+
+  /// Watch side: go back to [block], opening a new block from now with its
+  /// activity and its note. History is left alone, as the phone's resume does.
+  Future<void> requestResume(Block block) =>
+      requestSwitch(block.activities.single.syncId, comment: block.comment);
+
+  /// Watch side: merge the running block into the one before it, by deleting
+  /// the boundary [changeSyncId] that opened it.
+  ///
+  /// Written locally first, then relayed with the version the delete landed at,
+  /// so the phone adopts it the way it adopts a retime.
+  Future<void> requestMerge(String changeSyncId) async {
+    await _controller.mergeIntoPrevious(changeSyncId);
+    final landed = await _changes.changeById(changeSyncId);
+    if (landed == null || landed.deletedAt == null) return;
+    await _relay(MergeRequest(changeSyncId: changeSyncId, version: landed.version));
   }
 
   /// Watch side: ask the phone to sync, for a watch with no route to the server.

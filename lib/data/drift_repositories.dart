@@ -451,24 +451,23 @@ class DriftChangeRepository implements ChangeRepository {
   }
 
   @override
-  Future<void> applyPeerCurrentBlock({
+  Future<void> applyPeerBlock({
     required String changeSyncId,
-    required String activityId,
+    required List<String> activityIds,
     required DateTime at,
     required int? version,
+    required String? comment,
   }) async {
     await _db.transaction(() async {
-      // The activity must exist locally or the join row would break its foreign
-      // key. The snapshot carries the tracked activity whole, so the caller has
-      // already ensured it — this is the guard for a malformed peer.
-      final activity = await (_db.select(
+      // Every activity must exist locally or a join row would break its foreign
+      // key. The snapshot carries the activities whole, so the caller has
+      // already ensured them — this is the guard for a malformed peer.
+      final known = await (_db.select(
         _db.activities,
-      )..where((t) => t.syncId.equals(activityId))).getSingleOrNull();
-      if (activity == null) return;
+      )..where((t) => t.syncId.isIn(activityIds))).get();
+      if (known.length != activityIds.toSet().length) return;
 
-      final existing = await (_db.select(
-        _db.activityChanges,
-      )..where((t) => t.syncId.equals(changeSyncId))).getSingleOrNull();
+      final existing = await changeById(changeSyncId);
 
       // The sender's number, not a bump: adopting a peer's state is not a local
       // edit, same rule as SyncStore. Taking it is what makes the two counters
@@ -482,21 +481,27 @@ class DriftChangeRepository implements ChangeRepository {
               ActivityChangesCompanion.insert(
                 syncId: changeSyncId,
                 changedAt: at,
+                comment: Value(comment),
                 version: version == null ? const Value.absent() : Value(version),
               ),
             );
       } else {
         // Only upwards. A snapshot that crossed with a local correction is
         // behind it, and lowering the version here would drop that correction's
-        // rank before it has been relayed.
+        // rank before it has been relayed. A strictly newer version also undoes
+        // a local delete: the peer kept the boundary after an edit this device
+        // had not seen, and newest wins.
         final ahead = version != null && version > existing.version ? version : null;
-        if (existing.changedAt != at || ahead != null) {
+        final revived = ahead != null && existing.deletedAt != null;
+        if (existing.changedAt != at || existing.comment != comment || ahead != null) {
           await (_db.update(
             _db.activityChanges,
           )..where((t) => t.syncId.equals(changeSyncId))).write(
             ActivityChangesCompanion(
               changedAt: Value(at),
+              comment: Value(comment),
               version: ahead == null ? const Value.absent() : Value(ahead),
+              deletedAt: revived ? const Value(null) : const Value.absent(),
             ),
           );
         }
@@ -505,22 +510,25 @@ class DriftChangeRepository implements ChangeRepository {
       final links = await (_db.select(
         _db.activityChangeActivities,
       )..where((t) => t.activityChangeId.equals(changeSyncId))).get();
-      final current = links.map((l) => l.activityId).toList();
       // Only rewrite when the set actually differs, so re-applying an unchanged
       // snapshot does not churn the join table on every push.
-      if (current.length == 1 && current.first == activityId) return;
+      final linked = {for (final l in links) l.activityId};
+      final wanted = activityIds.toSet();
+      if (linked.length == wanted.length && linked.containsAll(wanted)) return;
 
       await (_db.delete(
         _db.activityChangeActivities,
       )..where((t) => t.activityChangeId.equals(changeSyncId))).go();
-      await _db
-          .into(_db.activityChangeActivities)
-          .insert(
-            ActivityChangeActivitiesCompanion.insert(
-              activityChangeId: changeSyncId,
-              activityId: activityId,
-            ),
-          );
+      for (final activityId in wanted) {
+        await _db
+            .into(_db.activityChangeActivities)
+            .insert(
+              ActivityChangeActivitiesCompanion.insert(
+                activityChangeId: changeSyncId,
+                activityId: activityId,
+              ),
+            );
+      }
     });
   }
 
@@ -529,6 +537,7 @@ class DriftChangeRepository implements ChangeRepository {
     required String changeSyncId,
     required String activityId,
     required DateTime at,
+    String? comment,
   }) async {
     return _db.transaction(() async {
       final existing = await (_db.select(
@@ -547,7 +556,13 @@ class DriftChangeRepository implements ChangeRepository {
 
       await _db
           .into(_db.activityChanges)
-          .insert(ActivityChangesCompanion.insert(syncId: changeSyncId, changedAt: at));
+          .insert(
+            ActivityChangesCompanion.insert(
+              syncId: changeSyncId,
+              changedAt: at,
+              comment: Value(comment),
+            ),
+          );
       await _db
           .into(_db.activityChangeActivities)
           .insert(
@@ -557,6 +572,29 @@ class DriftChangeRepository implements ChangeRepository {
             ),
             mode: InsertMode.insertOrIgnore,
           );
+      return true;
+    });
+  }
+
+  @override
+  Future<bool> applyRelayedDelete({required String changeSyncId, required int version}) {
+    return _db.transaction(() async {
+      final existing = await changeById(changeSyncId);
+      if (existing == null || existing.deletedAt != null) return false;
+      if (!_adopts(existing, version)) return false;
+
+      // The earliest boundary opens recorded history: there is nothing before it
+      // to merge into, the same refusal as TrackerController.mergeIntoPrevious.
+      final ascending = (await loadChanges()).reversed.toList();
+      if (ascending.first.syncId == changeSyncId) return false;
+
+      await (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
+        ActivityChangesCompanion(
+          deletedAt: Value(DateTime.now()),
+          version: Value(version),
+          dirty: _unpushed,
+        ),
+      );
       return true;
     });
   }

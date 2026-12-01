@@ -251,8 +251,7 @@ class BookmarkSnapshot extends WearMessage {
   /// the ends the watch derives from them are the phone's.
   final List<PastBlock> past;
 
-  /// Whether the sender adopts a [MergeRequest]. A build from before merging
-  /// drops one, and the boundary would come back with its next snapshot.
+  /// Whether the sender adopts a [MergeRequest].
   final bool acceptsMerge;
 
   /// How many times the sender's account has been granted or revoked — the

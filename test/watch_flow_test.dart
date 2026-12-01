@@ -793,7 +793,14 @@ void main() {
     ) async {
       final bridge = FakeWearBridge();
       addTearDown(bridge.dispose);
-      await pumpWatch(tester, bridge, seed: seedBookmarks);
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedBookmarks(db);
+          await SyncStore(db).setPeerAcceptsMerge(true);
+        },
+      );
       await tapTile(tester, tile(kUnsortedActivityId));
 
       await openMenu(tester);

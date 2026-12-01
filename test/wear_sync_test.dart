@@ -1448,7 +1448,7 @@ void main() {
       expect((await changes.changeById(parked.syncId))!.deletedAt, isNull);
     });
 
-    test('the watch offers a merge only while the phone says it takes one', () async {
+    test("a snapshot without acceptsMerge clears the watch's merge flag", () async {
       final store = SyncStore(db);
       expect(await store.watchPeerAcceptsMerge().first, isTrue);
 

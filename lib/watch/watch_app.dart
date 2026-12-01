@@ -372,7 +372,10 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
   /// anything, so unlike the tiles they act on the first tap. The merge tile
   /// is the exception, and is shaped and armed like a tile for that reason.
   Widget _menu(Block current) {
-    final previous = _blockBefore(current, ref.watch(newestBlocksProvider).valueOrNull ?? const []);
+    final canMerge = ref.watch(peerAcceptsMergeProvider).valueOrNull ?? false;
+    final previous = canMerge
+        ? _blockBefore(current, ref.watch(newestBlocksProvider).valueOrNull ?? const [])
+        : null;
     return ListView(
       padding: _bodyPadding,
       children: [

@@ -1448,6 +1448,15 @@ void main() {
       expect((await changes.changeById(parked.syncId))!.deletedAt, isNull);
     });
 
+    test('the watch offers a merge only while the phone says it takes one', () async {
+      final store = SyncStore(db);
+      expect(await store.watchPeerAcceptsMerge().first, isTrue);
+
+      await bridge.receive(const BookmarkSnapshot(activities: []));
+
+      expect(await store.watchPeerAcceptsMerge().first, isFalse);
+    });
+
     test('the earliest boundary is never merged away by a relay', () async {
       final adopted = await phoneChanges.applyRelayedDelete(
         changeSyncId: emailChange.syncId,

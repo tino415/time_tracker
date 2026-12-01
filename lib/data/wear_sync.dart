@@ -326,6 +326,7 @@ class WearSyncService {
         :final activities,
         :final current,
         :final past,
+        :final acceptsMerge,
         :final credentialVersion,
       ):
         if (!_isWatch) return;
@@ -342,6 +343,7 @@ class WearSyncService {
           await _requestCredential();
         }
         await _activities.applyBookmarkSnapshot(activities);
+        await _syncStore.setPeerAcceptsMerge(acceptsMerge);
         // Same change ids and instants as the phone's, so these reproduce its
         // boundaries rather than inventing second ones, and the watch reads its
         // recent list and the block to merge into from its own timeline.
@@ -450,6 +452,7 @@ class WearSyncService {
       activities: bookmarked,
       current: current,
       past: await _pastBlocks(all),
+      acceptsMerge: true,
       // The number only. It is what lets the watch fetch a credential when there
       // is one to fetch, and stay silent when there is not.
       credentialVersion: await _syncStore.credentialVersion(),
@@ -707,6 +710,11 @@ final wearSyncProvider = Provider<WearSyncService>((ref) {
 /// Whether this build is running on a Wear OS device. Overridden in `main()`
 /// after platform detection; defaults to false so tests take the phone branch.
 final isWatchProvider = Provider<bool>((ref) => false);
+
+/// Watch side: the menu offers MERGE INTO only while this holds.
+final peerAcceptsMergeProvider = StreamProvider.autoDispose<bool>((ref) {
+  return ref.watch(syncStoreProvider).watchPeerAcceptsMerge();
+});
 
 /// Live reachability of the peer, for the watch's connection dot.
 final wearReachabilityProvider = StreamProvider<WearReachability>((ref) {

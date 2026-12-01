@@ -235,6 +235,7 @@ class BookmarkSnapshot extends WearMessage {
     required this.activities,
     this.current,
     this.past = const [],
+    this.acceptsMerge = false,
     this.credentialVersion = 0,
   });
 
@@ -249,6 +250,10 @@ class BookmarkSnapshot extends WearMessage {
   /// The finished blocks before [current], newest first and without gaps, so
   /// the ends the watch derives from them are the phone's.
   final List<PastBlock> past;
+
+  /// Whether the sender adopts a [MergeRequest]. A build from before merging
+  /// drops one, and the boundary would come back with its next snapshot.
+  final bool acceptsMerge;
 
   /// How many times the sender's account has been granted or revoked — the
   /// number only, never the token.
@@ -275,6 +280,7 @@ class BookmarkSnapshot extends WearMessage {
     'activities': [for (final a in activities) a.toPayload()],
     'current': current?.toPayload(),
     'past': [for (final b in past) b.toPayload()],
+    'acceptsMerge': acceptsMerge,
     'credentialVersion': credentialVersion,
   };
 
@@ -290,6 +296,7 @@ class BookmarkSnapshot extends WearMessage {
       activities: [for (final entry in list) ?WearActivity.fromPayload(entry)],
       current: CurrentBlock.fromPayload(payload['current']),
       past: [for (final entry in pastList) ?PastBlock.fromPayload(entry)],
+      acceptsMerge: payload['acceptsMerge'] == true,
       // A peer too old to advertise one reads as 0, which is never newer than
       // anything — so an older phone simply never prompts a fetch, rather than
       // prompting one that cannot be answered.

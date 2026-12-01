@@ -658,9 +658,11 @@ void main() {
     late String emailChangeId;
     late String deepWorkChangeId;
 
-    /// Email with a note, then Deep work, still running.
+    /// Email with a note, then Deep work, still running, and a phone that takes
+    /// merges.
     Future<void> seedMorning(AppDatabase db) async {
       await seedBookmarks(db);
+      await SyncStore(db).setPeerAcceptsMerge(true);
       final changes = DriftChangeRepository(db);
       final now = DateTime.now();
       emailChangeId = (await changes.switchTo(
@@ -763,6 +765,25 @@ void main() {
       expect(bridge.sent.whereType<MergeRequest>().single.changeSyncId, deepWorkChangeId);
       expect(find.byKey(const ValueKey('menu-merge')), findsNothing);
       expect(find.byKey(const ValueKey('open-recent')), findsOneWidget);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets("no merge tile while the phone's build drops merges", (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedMorning(db);
+          await SyncStore(db).setPeerAcceptsMerge(false);
+        },
+      );
+
+      await openMenu(tester);
+      expect(find.byKey(const ValueKey('menu-swap')), findsOneWidget);
+      expect(find.byKey(const ValueKey('menu-merge')), findsNothing);
 
       await disposeApp(tester);
     });

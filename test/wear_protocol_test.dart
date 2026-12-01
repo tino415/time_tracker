@@ -48,6 +48,7 @@ void main() {
           activity: const WearActivity(syncId: 'call', name: 'Call', color: '#C9733A'),
           comment: 'vendor',
         ),
+        acceptsMerge: true,
         past: [
           PastBlock(
             changeId: 'c2',
@@ -76,6 +77,7 @@ void main() {
       expect(decoded.past[1].activities, [email, review]);
       expect(decoded.past[1].version, isNull);
       expect(decoded.past[1].comment, isNull);
+      expect(decoded.acceptsMerge, isTrue);
     });
 
     test('a snapshot from a build without past blocks or notes still parses', () {
@@ -98,6 +100,7 @@ void main() {
       expect(decoded.current!.changeId, 'c1');
       expect(decoded.current!.comment, isNull);
       expect(decoded.past, isEmpty);
+      expect(decoded.acceptsMerge, isFalse);
       expect(decoded.credentialVersion, 1);
     });
 

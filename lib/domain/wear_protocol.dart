@@ -59,6 +59,7 @@ sealed class WearMessage {
       SwitchRequest.kind => SwitchRequest.fromPayload(map),
       AssignRequest.kind => AssignRequest.fromPayload(map),
       RetimeRequest.kind => RetimeRequest.fromPayload(map),
+      MergeRequest.kind => MergeRequest.fromPayload(map),
       SnapshotRequest.kind => SnapshotRequest.fromPayload(map),
       SyncNowRequest.kind => SyncNowRequest.fromPayload(map),
       SyncCredential.kind => SyncCredential.fromPayload(map),
@@ -131,11 +132,13 @@ class CurrentBlock {
     required this.startedAt,
     required this.activity,
     this.version,
+    this.comment,
   });
 
   final String changeId;
   final DateTime startedAt;
   final WearActivity activity;
+  final String? comment;
 
   /// The sender's version of this change row, so the receiver's copy lands on
   /// the sender's counter instead of the column default. Two devices can only
@@ -152,6 +155,7 @@ class CurrentBlock {
     'startedAt': startedAt.millisecondsSinceEpoch,
     'activity': activity.toPayload(),
     'version': version,
+    'comment': comment,
   };
 
   static CurrentBlock? fromPayload(Object? raw) {
@@ -159,6 +163,7 @@ class CurrentBlock {
     final changeId = raw['changeId'];
     final startedAt = raw['startedAt'];
     final version = raw['version'];
+    final comment = raw['comment'];
     final activity = WearActivity.fromPayload(raw['activity']);
     if (changeId is! String || changeId.isEmpty) return null;
     if (startedAt is! int || activity == null) return null;
@@ -167,6 +172,55 @@ class CurrentBlock {
       startedAt: DateTime.fromMillisecondsSinceEpoch(startedAt),
       activity: activity,
       version: version is int ? version : null,
+      comment: comment is String ? comment : null,
+    );
+  }
+}
+
+/// A finished block, sent so the watch can offer to go back to it and to merge
+/// the running block into it.
+///
+/// It carries a set rather than one activity: the block just before the running
+/// one can be anything, and merging into it needs it on the watch whatever it
+/// tracked.
+class PastBlock {
+  const PastBlock({
+    required this.changeId,
+    required this.startedAt,
+    required this.activities,
+    this.version,
+    this.comment,
+  });
+
+  final String changeId;
+  final DateTime startedAt;
+  final List<WearActivity> activities;
+  final int? version;
+  final String? comment;
+
+  Map<String, Object?> toPayload() => {
+    'changeId': changeId,
+    'startedAt': startedAt.millisecondsSinceEpoch,
+    'activities': [for (final a in activities) a.toPayload()],
+    'version': version,
+    'comment': comment,
+  };
+
+  static PastBlock? fromPayload(Object? raw) {
+    if (raw is! Map) return null;
+    final changeId = raw['changeId'];
+    final startedAt = raw['startedAt'];
+    final activities = raw['activities'];
+    final version = raw['version'];
+    final comment = raw['comment'];
+    if (changeId is! String || changeId.isEmpty) return null;
+    if (startedAt is! int || activities is! List) return null;
+    return PastBlock(
+      changeId: changeId,
+      startedAt: DateTime.fromMillisecondsSinceEpoch(startedAt),
+      activities: [for (final a in activities) ?WearActivity.fromPayload(a)],
+      version: version is int ? version : null,
+      comment: comment is String ? comment : null,
     );
   }
 }
@@ -177,7 +231,13 @@ class CurrentBlock {
 /// that missed messages while off the wrist recovers completely from the next
 /// one instead of accumulating drift.
 class BookmarkSnapshot extends WearMessage {
-  const BookmarkSnapshot({required this.activities, this.current, this.credentialVersion = 0});
+  const BookmarkSnapshot({
+    required this.activities,
+    this.current,
+    this.past = const [],
+    this.acceptsMerge = false,
+    this.credentialVersion = 0,
+  });
 
   static const kind = 'bookmarks';
 
@@ -186,6 +246,13 @@ class BookmarkSnapshot extends WearMessage {
   /// The open block, or null when the phone tracks nothing — or tracks a
   /// multi-activity ("forgot to switch") block, which the watch cannot show.
   final CurrentBlock? current;
+
+  /// The finished blocks before [current], newest first and without gaps, so
+  /// the ends the watch derives from them are the phone's.
+  final List<PastBlock> past;
+
+  /// Whether the sender adopts a [MergeRequest].
+  final bool acceptsMerge;
 
   /// How many times the sender's account has been granted or revoked — the
   /// number only, never the token.
@@ -211,18 +278,24 @@ class BookmarkSnapshot extends WearMessage {
   Map<String, Object?> toPayload() => {
     'activities': [for (final a in activities) a.toPayload()],
     'current': current?.toPayload(),
+    'past': [for (final b in past) b.toPayload()],
+    'acceptsMerge': acceptsMerge,
     'credentialVersion': credentialVersion,
   };
 
   static BookmarkSnapshot fromPayload(Map<Object?, Object?> payload) {
     final raw = payload['activities'];
     final list = raw is List ? raw : const [];
+    final rawPast = payload['past'];
+    final pastList = rawPast is List ? rawPast : const [];
     final version = payload['credentialVersion'];
     return BookmarkSnapshot(
       // Unparseable entries are skipped rather than failing the whole snapshot:
       // a peer on a newer build may send fields this one does not know.
       activities: [for (final entry in list) ?WearActivity.fromPayload(entry)],
       current: CurrentBlock.fromPayload(payload['current']),
+      past: [for (final entry in pastList) ?PastBlock.fromPayload(entry)],
+      acceptsMerge: payload['acceptsMerge'] == true,
       // A peer too old to advertise one reads as 0, which is never newer than
       // anything — so an older phone simply never prompts a fetch, rather than
       // prompting one that cannot be answered.
@@ -231,19 +304,26 @@ class BookmarkSnapshot extends WearMessage {
   }
 }
 
-/// Watch → phone: "start tracking this, as of then".
+/// Watch → phone: "start tracking this, as of then", with the note the new
+/// block opens with when it goes back to an earlier one.
 ///
 /// [changeSyncId] is minted on the watch so the relay is idempotent: the phone
 /// upserts that id, so a message delivered twice — or replayed from the
 /// listener service's queue after the app restarts — cannot open two boundaries.
 class SwitchRequest extends WearMessage {
-  const SwitchRequest({required this.changeSyncId, required this.activityId, required this.at});
+  const SwitchRequest({
+    required this.changeSyncId,
+    required this.activityId,
+    required this.at,
+    this.comment,
+  });
 
   static const kind = 'switch';
 
   final String changeSyncId;
   final String activityId;
   final DateTime at;
+  final String? comment;
 
   @override
   String get type => kind;
@@ -254,12 +334,14 @@ class SwitchRequest extends WearMessage {
     'activityId': activityId,
     // Epoch millis, matching how the boundary is stored.
     'at': at.millisecondsSinceEpoch,
+    'comment': comment,
   };
 
   static SwitchRequest? fromPayload(Map<Object?, Object?> payload) {
     final changeSyncId = payload['changeSyncId'];
     final activityId = payload['activityId'];
     final at = payload['at'];
+    final comment = payload['comment'];
     if (changeSyncId is! String || changeSyncId.isEmpty) return null;
     if (activityId is! String || activityId.isEmpty) return null;
     if (at is! int) return null;
@@ -267,7 +349,38 @@ class SwitchRequest extends WearMessage {
       changeSyncId: changeSyncId,
       activityId: activityId,
       at: DateTime.fromMillisecondsSinceEpoch(at),
+      comment: comment is String ? comment : null,
     );
+  }
+}
+
+/// Watch → phone: "I merged the block that [changeSyncId] opens into the one
+/// before it, and my row for that boundary is now at [version]".
+///
+/// A merge deletes the boundary, so this is adopted by version the way
+/// [RetimeRequest] is, and refused when the receiver holds a newer edit.
+class MergeRequest extends WearMessage {
+  const MergeRequest({required this.changeSyncId, required this.version});
+
+  static const kind = 'merge';
+
+  final String changeSyncId;
+
+  /// The sender's row version *after* it deleted the boundary.
+  final int version;
+
+  @override
+  String get type => kind;
+
+  @override
+  Map<String, Object?> toPayload() => {'changeSyncId': changeSyncId, 'version': version};
+
+  static MergeRequest? fromPayload(Map<Object?, Object?> payload) {
+    final changeSyncId = payload['changeSyncId'];
+    final version = payload['version'];
+    if (changeSyncId is! String || changeSyncId.isEmpty) return null;
+    if (version is! int) return null;
+    return MergeRequest(changeSyncId: changeSyncId, version: version);
   }
 }
 

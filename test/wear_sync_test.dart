@@ -11,6 +11,8 @@ import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/wear_outbox.dart';
 import 'package:time_tracker/data/wear_sync.dart';
+import 'package:time_tracker/domain/block.dart';
+import 'package:time_tracker/domain/recent_blocks.dart';
 import 'package:time_tracker/domain/unsorted.dart';
 import 'package:time_tracker/domain/wear_protocol.dart';
 
@@ -1282,6 +1284,187 @@ void main() {
 
       expect(await changes.activityIdsForChange(change.syncId), [c.syncId]);
       service.dispose();
+    });
+  });
+
+  group('going back and merging from the watch', () {
+    late AppDatabase phoneDb;
+    late DriftActivityRepository phoneActivities;
+    late DriftChangeRepository phoneChanges;
+    late FakeWearBridge phoneBridge;
+    late WearSyncService phone;
+    late WearSyncService watch;
+    late Activity email;
+    late Activity call;
+    late ActivityChange emailChange;
+    late ActivityChange callChange;
+
+    final start = DateTime.fromMillisecondsSinceEpoch(1770000000000);
+
+    Future<void> deliverToPhone() async {
+      final outgoing = [...bridge.sent];
+      bridge.sent.clear();
+      for (final message in outgoing) {
+        await phoneBridge.receive(message);
+      }
+    }
+
+    Future<void> deliverToWatch() async {
+      final outgoing = [...phoneBridge.sent];
+      phoneBridge.sent.clear();
+      for (final message in outgoing) {
+        await bridge.receive(message);
+      }
+    }
+
+    Future<List<Block>> watchBlocks() async {
+      final all = await changes.loadChanges();
+      return deriveBlocks(
+        changes: all,
+        activityIdsByChange: {
+          for (final c in all) c.syncId: await changes.activityIdsForChange(c.syncId),
+        },
+        activitiesById: {for (final a in await activities.loadActivities()) a.syncId: a},
+      );
+    }
+
+    setUp(() async {
+      phoneDb = AppDatabase.forTesting(NativeDatabase.memory());
+      phoneActivities = DriftActivityRepository(phoneDb);
+      phoneChanges = DriftChangeRepository(phoneDb);
+      phoneBridge = FakeWearBridge();
+
+      email = await phoneActivities.createActivity(name: 'Email', color: '#3A7BC9');
+      call = await phoneActivities.createActivity(name: 'Call', color: '#C9733A');
+      emailChange = await phoneChanges.switchTo(email.syncId, at: start);
+      await phoneChanges.setComment(emailChange.syncId, 'reply to X');
+      callChange = await phoneChanges.switchTo(
+        call.syncId,
+        at: start.add(const Duration(minutes: 53)),
+      );
+
+      phone = WearSyncService(
+        bridge: phoneBridge,
+        activities: phoneActivities,
+        changes: phoneChanges,
+        syncStore: SyncStore(phoneDb),
+        outbox: WearOutboxStore(phoneDb),
+        isWatch: false,
+      );
+      watch = serviceFor(isWatch: true);
+      await phone.start();
+      await watch.start();
+      await phoneBridge.receive(const SnapshotRequest());
+      bridge.sent.clear();
+      await deliverToWatch();
+    });
+
+    tearDown(() async {
+      watch.dispose();
+      phone.dispose();
+      phoneBridge.dispose();
+      await phoneDb.close();
+    });
+
+    test('the watch learns the previous block with its note and its end', () async {
+      final recent = recentBlocks(await watchBlocks());
+
+      expect([for (final b in recent) b.change.syncId], [emailChange.syncId, callChange.syncId]);
+      expect(recent.first.comment, 'reply to X');
+      expect(recent.first.activities.single.name, 'Email');
+      expect(recent.first.end, start.add(const Duration(minutes: 53)));
+    });
+
+    test('resuming from the watch lands the activity and the note on the phone', () async {
+      final previous = recentBlocks(await watchBlocks()).first;
+
+      await watch.requestResume(previous);
+      final relayed = bridge.sent.whereType<SwitchRequest>().single;
+      await deliverToPhone();
+
+      final current = (await phoneChanges.currentChange())!;
+      expect(current.syncId, relayed.changeSyncId);
+      expect(current.comment, 'reply to X');
+      expect(await phoneChanges.activityIdsForChange(current.syncId), [email.syncId]);
+      expect((await phoneChanges.changeById(emailChange.syncId))!.deletedAt, isNull);
+    });
+
+    test('a merge from the watch tombstones the boundary on the phone', () async {
+      await watch.requestMerge(callChange.syncId);
+      expect((await changes.currentChange())!.syncId, emailChange.syncId);
+      await deliverToPhone();
+
+      expect((await phoneChanges.changeById(callChange.syncId))!.deletedAt, isNotNull);
+      final current = (await phoneChanges.currentChange())!;
+      expect(current.syncId, emailChange.syncId);
+      expect(current.comment, 'reply to X');
+    });
+
+    test('a stale merge is refused, and the phone\'s block comes back to the watch', () async {
+      await watch.requestMerge(callChange.syncId);
+      final merge = bridge.sent.whereType<MergeRequest>().single;
+      // Two edits on the phone while the merge is on its way put the phone's
+      // row past the version the watch's delete landed at.
+      await phoneChanges.setComment(callChange.syncId, 'vendor');
+      await phoneChanges.setComment(callChange.syncId, 'vendor call');
+      expect((await phoneChanges.changeById(callChange.syncId))!.version, greaterThan(merge.version));
+      phoneBridge.sent.clear();
+
+      await deliverToPhone();
+
+      expect((await phoneChanges.changeById(callChange.syncId))!.deletedAt, isNull);
+      await deliverToWatch();
+      final current = (await changes.currentChange())!;
+      expect(current.syncId, callChange.syncId);
+      expect(current.comment, 'vendor call');
+    });
+
+    test('a block merged away on the phone leaves the watch at the next snapshot', () async {
+      final later = await phoneChanges.switchTo(email.syncId, at: start.add(const Duration(minutes: 80)));
+      await phoneBridge.receive(const SnapshotRequest());
+      await deliverToWatch();
+      expect((await changes.changeById(callChange.syncId))!.deletedAt, isNull);
+
+      await phoneChanges.deleteChange(callChange.syncId);
+      await phoneBridge.receive(const SnapshotRequest());
+      await deliverToWatch();
+
+      final dropped = (await changes.changeById(callChange.syncId))!;
+      expect(dropped.deletedAt, isNotNull);
+      expect(dropped.dirty, isFalse);
+      expect([for (final c in await changes.loadChanges()) c.syncId], [later.syncId, emailChange.syncId]);
+    });
+
+    test('a boundary the watch still has parked survives a snapshot that lacks it', () async {
+      bridge.deliverable = false;
+      await watch.requestSwitch(call.syncId, at: start.add(const Duration(minutes: 30)));
+      final parked = (await changes.loadChanges()).firstWhere(
+        (c) => c.changedAt == start.add(const Duration(minutes: 30)),
+      );
+
+      await phoneBridge.receive(const SnapshotRequest());
+      await deliverToWatch();
+
+      expect((await changes.changeById(parked.syncId))!.deletedAt, isNull);
+    });
+
+    test("a snapshot without acceptsMerge clears the watch's merge flag", () async {
+      final store = SyncStore(db);
+      expect(await store.watchPeerAcceptsMerge().first, isTrue);
+
+      await bridge.receive(const BookmarkSnapshot(activities: []));
+
+      expect(await store.watchPeerAcceptsMerge().first, isFalse);
+    });
+
+    test('the earliest boundary is never merged away by a relay', () async {
+      final adopted = await phoneChanges.applyRelayedDelete(
+        changeSyncId: emailChange.syncId,
+        version: 99,
+      );
+
+      expect(adopted, isFalse);
+      expect((await phoneChanges.changeById(emailChange.syncId))!.deletedAt, isNull);
     });
   });
 }

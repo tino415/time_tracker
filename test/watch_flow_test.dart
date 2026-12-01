@@ -631,7 +631,9 @@ void main() {
     await disposeApp(tester);
   });
 
-  testWidgets('a left-to-right swipe at home does nothing', (tester) async {
+  testWidgets('a left-to-right swipe at home opens recent, and a swipe back returns', (
+    tester,
+  ) async {
     final bridge = FakeWearBridge();
     addTearDown(bridge.dispose);
     await pumpWatch(tester, bridge, seed: seedBookmarks);
@@ -639,10 +641,179 @@ void main() {
 
     await swipe(tester, 80);
 
+    expect(find.text('back to'), findsOneWidget);
+    expect(tile(emailId), findsNothing);
+    expect(backWouldExit(tester), isFalse);
+
+    await swipe(tester, -80);
+
     expect(tile(emailId), findsOneWidget);
+    expect(find.text('back to'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await disposeApp(tester);
+  });
+
+  group('going back and merging', () {
+    late String emailChangeId;
+    late String deepWorkChangeId;
+
+    /// Email with a note, then Deep work, still running, and a phone that takes
+    /// merges.
+    Future<void> seedMorning(AppDatabase db) async {
+      await seedBookmarks(db);
+      await SyncStore(db).setPeerAcceptsMerge(true);
+      final changes = DriftChangeRepository(db);
+      final now = DateTime.now();
+      emailChangeId = (await changes.switchTo(
+        emailId,
+        at: now.subtract(const Duration(hours: 1)),
+      )).syncId;
+      await changes.setComment(emailChangeId, 'reply to X');
+      deepWorkChangeId = (await changes.switchTo(
+        deepWorkId,
+        at: now.subtract(const Duration(minutes: 7)),
+      )).syncId;
+    }
+
+    Finder recentRow(String changeId) => find.byKey(ValueKey('recent-$changeId'));
+
+    testWidgets('two taps on a recent row start its activity and note anew, then go home', (
+      tester,
+    ) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedMorning);
+
+      await tester.tap(find.byKey(const ValueKey('open-recent')));
+      await settle(tester);
+      expect(
+        find.descendant(of: recentRow(emailChangeId), matching: find.text('Email')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: recentRow(emailChangeId),
+          matching: find.textContaining('✎ reply to X'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(recentRow(emailChangeId));
+      await settle(tester);
+      expect(find.text('tap again'), findsOneWidget);
+      expect(await DriftChangeRepository(db).loadChanges(), hasLength(2));
+
+      await tester.tap(recentRow(emailChangeId));
+      await settle(tester);
+
+      final changes = DriftChangeRepository(db);
+      final current = (await changes.currentChange())!;
+      expect(current.syncId, isNot(emailChangeId));
+      expect(current.comment, 'reply to X');
+      expect(await changes.activityIdsForChange(current.syncId), [emailId]);
+      final relayed = bridge.sent.whereType<SwitchRequest>().single;
+      expect(relayed.changeSyncId, current.syncId);
+      expect(relayed.comment, 'reply to X');
+      expect(find.byKey(const ValueKey('open-recent')), findsOneWidget);
+      expect(find.text('back to'), findsNothing);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('the running block is the last recent row', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(tester, bridge, seed: seedMorning);
+
+      await swipe(tester, 80);
+
+      expect(
+        tester.getTopLeft(recentRow(emailChangeId)).dy,
+        lessThan(tester.getTopLeft(recentRow(deepWorkChangeId)).dy),
+      );
+      expect(
+        find.descendant(of: recentRow(deepWorkChangeId), matching: find.text('running')),
+        findsOneWidget,
+      );
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('the menu merges into the previous block on two taps, then goes home', (
+      tester,
+    ) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedMorning);
+
+      await openMenu(tester);
+      final merge = find.byKey(const ValueKey('menu-merge'));
+      expect(find.descendant(of: merge, matching: find.text('MERGE INTO')), findsOneWidget);
+      expect(find.descendant(of: merge, matching: find.text('Email')), findsOneWidget);
+
+      await tester.tap(merge);
+      await settle(tester);
+      expect(find.text('tap again'), findsOneWidget);
+      expect((await DriftChangeRepository(db).currentChange())!.syncId, deepWorkChangeId);
+
+      await tester.tap(merge);
+      await settle(tester);
+
+      final changes = DriftChangeRepository(db);
+      expect((await changes.currentChange())!.syncId, emailChangeId);
+      expect((await changes.changeById(deepWorkChangeId))!.deletedAt, isNotNull);
+      expect(bridge.sent.whereType<MergeRequest>().single.changeSyncId, deepWorkChangeId);
+      expect(find.byKey(const ValueKey('menu-merge')), findsNothing);
+      expect(find.byKey(const ValueKey('open-recent')), findsOneWidget);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets("no merge tile while the phone's build drops merges", (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedMorning(db);
+          await SyncStore(db).setPeerAcceptsMerge(false);
+        },
+      );
+
+      await openMenu(tester);
+      expect(find.byKey(const ValueKey('menu-swap')), findsOneWidget);
+      expect(find.byKey(const ValueKey('menu-merge')), findsNothing);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('no merge tile with no previous block, and nothing recent to go back to', (
+      tester,
+    ) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedBookmarks(db);
+          await SyncStore(db).setPeerAcceptsMerge(true);
+        },
+      );
+      await tapTile(tester, tile(kUnsortedActivityId));
+
+      await openMenu(tester);
+      expect(find.byKey(const ValueKey('menu-swap')), findsOneWidget);
+      expect(find.byKey(const ValueKey('menu-merge')), findsNothing);
+
+      await swipe(tester, 80);
+      await tester.tap(find.byKey(const ValueKey('open-recent')));
+      await settle(tester);
+      expect(find.text('nothing recent'), findsOneWidget);
+
+      await disposeApp(tester);
+    });
   });
 
   testWidgets('the physical back unwinds one level and only exits at home', (tester) async {

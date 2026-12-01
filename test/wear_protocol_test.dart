@@ -37,6 +37,87 @@ void main() {
       expect(decoded.current!.activity.name, 'Deep work');
     });
 
+    test('round-trips the past blocks and the notes of every block', () {
+      const email = WearActivity(syncId: 'email', name: 'Email', color: '#3A7BC9');
+      const review = WearActivity(syncId: 'review', name: 'Review', color: '#4AA39A');
+      final original = BookmarkSnapshot(
+        activities: const [],
+        current: CurrentBlock(
+          changeId: 'c3',
+          startedAt: DateTime.fromMillisecondsSinceEpoch(1770000600000),
+          activity: const WearActivity(syncId: 'call', name: 'Call', color: '#C9733A'),
+          comment: 'vendor',
+        ),
+        acceptsMerge: true,
+        past: [
+          PastBlock(
+            changeId: 'c2',
+            startedAt: DateTime.fromMillisecondsSinceEpoch(1770000300000),
+            activities: const [email],
+            version: 4,
+            comment: 'reply to X',
+          ),
+          PastBlock(
+            changeId: 'c1',
+            startedAt: DateTime.fromMillisecondsSinceEpoch(1770000000123),
+            activities: const [email, review],
+          ),
+        ],
+      );
+
+      final decoded = roundTrip(original) as BookmarkSnapshot;
+
+      expect(decoded.current!.comment, 'vendor');
+      expect([for (final b in decoded.past) b.changeId], ['c2', 'c1']);
+      expect(decoded.past[0].startedAt.millisecondsSinceEpoch, 1770000300000);
+      expect(decoded.past[0].activities, [email]);
+      expect(decoded.past[0].version, 4);
+      expect(decoded.past[0].comment, 'reply to X');
+      expect(decoded.past[1].startedAt.millisecondsSinceEpoch, 1770000000123);
+      expect(decoded.past[1].activities, [email, review]);
+      expect(decoded.past[1].version, isNull);
+      expect(decoded.past[1].comment, isNull);
+      expect(decoded.acceptsMerge, isTrue);
+    });
+
+    test('a snapshot from a build without past blocks or notes still parses', () {
+      final decoded =
+          WearMessage.decode('bookmarks', {
+                'activities': [
+                  {'syncId': 'a', 'name': 'Deep work', 'color': '#4F8FEE'},
+                ],
+                'current': {
+                  'changeId': 'c1',
+                  'startedAt': 1770000000123,
+                  'activity': {'syncId': 'a', 'name': 'Deep work', 'color': '#4F8FEE'},
+                  'version': 2,
+                },
+                'credentialVersion': 1,
+              })
+              as BookmarkSnapshot;
+
+      expect(decoded.activities.single.syncId, 'a');
+      expect(decoded.current!.changeId, 'c1');
+      expect(decoded.current!.comment, isNull);
+      expect(decoded.past, isEmpty);
+      expect(decoded.acceptsMerge, isFalse);
+      expect(decoded.credentialVersion, 1);
+    });
+
+    test('a malformed past block is dropped, the rest survive', () {
+      final decoded = BookmarkSnapshot.fromPayload({
+        'activities': const [],
+        'past': [
+          {'changeId': '', 'startedAt': 1, 'activities': const []},
+          {'changeId': 'c1', 'startedAt': '1', 'activities': const []},
+          'junk',
+          {'changeId': 'c2', 'startedAt': 2, 'activities': const []},
+        ],
+      });
+
+      expect([for (final b in decoded.past) b.changeId], ['c2']);
+    });
+
     test('the tracked activity travels whole, not as an id', () {
       // The phone may be tracking something that is not bookmarked, so it is
       // absent from `activities` — the watch still needs enough to draw it and
@@ -105,6 +186,23 @@ void main() {
       // timeline, and the phone stores epoch millis.
       expect(decoded.at, at);
       expect(decoded.at.millisecondsSinceEpoch, 1770000000123);
+    });
+
+    test('carries the note the new block opens with', () {
+      final at = DateTime.fromMillisecondsSinceEpoch(1770000000123);
+      final decoded =
+          roundTrip(
+                SwitchRequest(changeSyncId: 'change-1', activityId: 'a', at: at, comment: 'PR 31'),
+              )
+              as SwitchRequest;
+
+      expect(decoded.comment, 'PR 31');
+    });
+
+    test('a switch from a build without notes opens with none', () {
+      final decoded = SwitchRequest.fromPayload({'changeSyncId': 'c', 'activityId': 'a', 'at': 1});
+
+      expect(decoded!.comment, isNull);
     });
 
     test('is rejected when any field is missing or the wrong type', () {
@@ -179,6 +277,23 @@ void main() {
 
     test('a payload with no version is rejected rather than guessed at', () {
       expect(RetimeRequest.fromPayload({'changeSyncId': 'c', 'at': 1}), isNull);
+    });
+  });
+
+  group('MergeRequest', () {
+    test('round-trips the boundary and the version', () {
+      final decoded =
+          roundTrip(const MergeRequest(changeSyncId: 'change-1', version: 7)) as MergeRequest;
+
+      expect(decoded.changeSyncId, 'change-1');
+      expect(decoded.version, 7);
+    });
+
+    test('is rejected when any field is missing or the wrong type', () {
+      expect(WearMessage.decode('merge', {'version': 7}), isNull);
+      expect(WearMessage.decode('merge', {'changeSyncId': '', 'version': 7}), isNull);
+      expect(WearMessage.decode('merge', {'changeSyncId': 'c'}), isNull);
+      expect(WearMessage.decode('merge', {'changeSyncId': 'c', 'version': '7'}), isNull);
     });
   });
 

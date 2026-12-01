@@ -19,6 +19,7 @@ class SyncStore {
   static const _backendKey = 'backend';
   static const _tokenKey = 'token';
   static const _tokenVersionKey = 'token_version';
+  static const _peerAcceptsMergeKey = 'peer_accepts_merge';
 
   /// The sync token, or null when this device has not joined an account.
   ///
@@ -141,6 +142,22 @@ class SyncStore {
           .insertOnConflictUpdate(SyncMetaCompanion.insert(key: _backendKey, value: backend));
     });
     return true;
+  }
+
+  /// Watch side: whether the phone's last snapshot said it adopts a merge.
+  Stream<bool> watchPeerAcceptsMerge() {
+    return (_db.select(_db.syncMeta)..where((t) => t.key.equals(_peerAcceptsMergeKey)))
+        .watchSingleOrNull()
+        .map((row) => row?.value == 'true')
+        .distinct();
+  }
+
+  Future<void> setPeerAcceptsMerge(bool accepts) async {
+    await _db
+        .into(_db.syncMeta)
+        .insertOnConflictUpdate(
+          SyncMetaCompanion.insert(key: _peerAcceptsMergeKey, value: '$accepts'),
+        );
   }
 
   Future<String?> cursor() async {

@@ -78,7 +78,7 @@ abstract class ChangeRepository {
   /// One-shot read of the same rows, newest first. Edits that need a boundary's
   /// *neighbours* (moving one, merging into the previous block) read this rather
   /// than racing the stream.
-  Future<List<ActivityChange>> loadChanges();
+  Future<List<ActivityChange>> loadChanges({int? limit});
 
   /// The current (latest) change — its set is what's tracking now.
   Future<ActivityChange?> currentChange();
@@ -91,13 +91,14 @@ abstract class ChangeRepository {
   /// replacing the whole active set with `{activityId}`.
   Future<ActivityChange> switchTo(String activityId, {DateTime? at});
 
-  /// Adopt a peer's *current state*: the open block, as it is now.
+  /// Adopt a peer's block as it is now: the open one, or one of the finished
+  /// blocks before it.
   ///
   /// Unlike [applyRelayedSwitch] this is not an event and is **not** skipped
   /// when the change already exists — a snapshot is authoritative, and the same
   /// change can legitimately come back re-pointed (an unnamed block that has
-  /// since been named) or retimed. Skipping it is how a watch stays stuck on
-  /// "unnamed" after the phone names the block.
+  /// since been named), retimed or with another note. Skipping it is how a
+  /// watch stays stuck on "unnamed" after the phone names the block.
   ///
   /// Idempotent in the sense that matters: applying the same snapshot twice
   /// writes nothing the second time.
@@ -105,14 +106,16 @@ abstract class ChangeRepository {
   /// [version] is the sender's, and seeds this device's copy so the two
   /// counters can be compared afterwards. Null from a peer that does not send
   /// one, which leaves the local version alone.
-  Future<void> applyPeerCurrentBlock({
+  Future<void> applyPeerBlock({
     required String changeSyncId,
-    required String activityId,
+    required List<String> activityIds,
     required DateTime at,
     required int? version,
+    required String? comment,
   });
 
-  /// Apply a switch relayed from a peer, under an id the peer minted.
+  /// Apply a switch relayed from a peer, under an id the peer minted, opening
+  /// with [comment] as its note.
   ///
   /// Idempotent by construction: if [changeSyncId] already exists the call does
   /// nothing. That is what makes the Wear relay safe to deliver twice — once
@@ -122,7 +125,20 @@ abstract class ChangeRepository {
     required String changeSyncId,
     required String activityId,
     required DateTime at,
+    String? comment,
   });
+
+  /// Adopt a peer's merge: the boundary it deleted, at the version it reached.
+  ///
+  /// The same rule as [applyRelayedRetime]: refused when this device holds a
+  /// newer edit of that boundary, and refused for the earliest boundary, which
+  /// has no block before it to merge into. Returns whether it was adopted.
+  Future<bool> applyRelayedDelete({required String changeSyncId, required int version});
+
+  /// Soft-delete the live boundaries in [from]..[to] that the peer's snapshot
+  /// no longer has, except [keep]. A watch-only adoption: no version bump and
+  /// nothing to push back.
+  Future<void> dropChangesThePeerLacks({required DateTime from, required DateTime to, required Set<String> keep});
 
   /// One change by its id, or null. Callers that need a row's *version* — the
   /// relay puts it on the wire — read it here rather than scanning
@@ -209,4 +225,6 @@ abstract class ChangeRepository {
 
   /// The activity ids active from [changeId].
   Future<List<String>> activityIdsForChange(String changeId);
+
+  Future<Map<String, List<String>>> activityIdsForChanges(List<String> changeIds);
 }

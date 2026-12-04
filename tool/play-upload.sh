@@ -6,6 +6,7 @@
 #   tool/play-upload.sh <service-account.json> <package> <track> <bundle.aab> [release-notes]
 #   tool/play-upload.sh --check <service-account.json> <package>
 #   tool/play-upload.sh --next-code <service-account.json> <package>
+#   tool/play-upload.sh --release-names <service-account.json> <package>
 #   tool/play-upload.sh --verify-cert <service-account.json> <package> <versionCode>
 #   tool/play-upload.sh --release <service-account.json> <package> <track> <versionCode> [release-notes]
 #
@@ -19,6 +20,8 @@
 # app without releasing anything.
 # --next-code prints the highest versionCode Play knows (the edit's bundles and
 # every track's releases) plus 1, through an edit it deletes again.
+# --release-names prints the name of every release on every track, one per
+# line, through an edit it deletes again.
 # --verify-cert prints the certificates Play signed a versionCode with and
 # fails unless they are the pinned one.
 set -euo pipefail
@@ -71,6 +74,14 @@ next_code() {
   call -X DELETE "$api/$package/edits/$edit"
   jq -n --argjson bundles "$bundles" --argjson tracks "$tracks" \
     '([$bundles.bundles[]?.versionCode] + [$tracks.tracks[]?.releases[]?.versionCodes[]? | tonumber]) | (max // 0) + 1'
+}
+
+release_names() {
+  local edit tracks
+  edit=$(open_edit)
+  tracks=$(call "$api/$package/edits/$edit/tracks") || { call -X DELETE "$api/$package/edits/$edit"; return 1; }
+  call -X DELETE "$api/$package/edits/$edit"
+  jq -r '.tracks[]?.releases[]?.name // empty' <<<"$tracks"
 }
 
 upload() {
@@ -174,6 +185,10 @@ elif [ "$1" = --next-code ]; then
   key=$2 package=$3
   token=$(access_token "$key")
   next_code
+elif [ "$1" = --release-names ]; then
+  key=$2 package=$3
+  token=$(access_token "$key")
+  release_names
 elif [ "$1" = --verify-cert ]; then
   [ $# -eq 4 ] || usage
   key=$2 package=$3 code=$4

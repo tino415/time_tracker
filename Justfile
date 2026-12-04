@@ -279,7 +279,7 @@ UPLOAD_PROPERTIES := "/root/.android/time-tracker-upload/upload.properties"
 # Each upload needs a higher versionCode than the last, and phone and watch
 # bundles share that space. `tool/play-upload.sh --next-code` on the host gives
 # the number: the phone takes it, the watch takes it plus 1.
-[doc("Play app bundle for a phone (arm64) into build/app/outputs/bundle/release/app-release.aab, not debuggable and signed with the upload key from the read-only /root/.android/time-tracker-upload mount, not the android-user volume — build is the versionCode from tool/play-upload.sh --next-code; upload it from the host with tool/play-upload.sh; on an aarch64 host, needs the gen_snapshot copy phone-apk needs")]
+[doc("Play app bundle for a phone (arm64) into build/app/outputs/bundle/release/app-release.aab, not debuggable and signed with the upload key from the read-only /root/.android/time-tracker-upload mount, not the android-user volume — build is the versionCode from tool/play-upload.sh --next-code; upload it from the host with tool/play-upload.sh; tool/play-release.sh on the host builds this and watch-aab from main and uploads both, --dry-run prints the versionCodes it would take; on an aarch64 host, needs the gen_snapshot copy phone-apk needs")]
 phone-aab build:
     cp {{UPLOAD_PROPERTIES}} android/key.properties
     PLAY_UPLOAD=1 flutter build appbundle --release --build-number {{build}} --target-platform android-arm64 {{client_defines}}

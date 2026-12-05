@@ -35,6 +35,7 @@ main() {
   echo "versionName $version_name, phone versionCode $phone_code, watch versionCode $watch_code"
   "$dry_run" && return
   start_app_container
+  refuse_while_gradle_runs
   bundles=$(mktemp -d)
   trap 'rm -r "$bundles"' EXIT
   build_bundles "$bundles" "$phone_code" "$watch_code"
@@ -93,6 +94,17 @@ start_app_container() {
   timeout 1800 dev-compose up -d
   if [ -z "$(app_container)" ]; then
     echo "The app container of $main_checkout did not start" >&2
+    return 1
+  fi
+}
+
+refuse_while_gradle_runs() {
+  local jobs no_match=1 status=0
+  jobs=$(podman exec "$(app_container)" pgrep -af 'gradle-wrapper\.jar|GradleWrapperMain') || status=$?
+  [ "$status" -eq 0 ] || [ "$status" -eq "$no_match" ] || return "$status"
+  if [ -n "$jobs" ]; then
+    echo "Refusing to release, a Gradle job runs in the app container of $main_checkout:" >&2
+    echo "$jobs" >&2
     return 1
   fi
 }

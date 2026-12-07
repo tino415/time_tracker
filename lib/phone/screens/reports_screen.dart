@@ -9,6 +9,7 @@ import '../../build_info.dart';
 import '../../data/pointer_signal.dart';
 import '../../data/providers.dart';
 import '../../data/sync_service.dart';
+import '../../data/tracker_controller.dart';
 import '../../domain/activity_tree.dart';
 import '../../domain/block.dart';
 import '../../domain/calendar.dart';
@@ -17,6 +18,7 @@ import '../../domain/reporting.dart';
 import '../../format.dart';
 import '../widgets/activity_picker.dart';
 import '../widgets/neo.dart';
+import '../widgets/start_chip.dart';
 
 /// Which week the report is showing: 0 = this week, -1 = last week, …
 ///
@@ -263,6 +265,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     required int depth,
   }) {
     final out = <Widget>[];
+    final current = ref.watch(currentBlockProvider);
     for (final id in ids) {
       final activity = tree[id]!;
       final children = _tracked(totals, tree.childrenOf(id));
@@ -276,6 +279,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           max: max,
           depth: depth,
           expanded: open,
+          running: current?.tracks(id) ?? false,
+          onStart: () => ref.read(trackerControllerProvider).switchTo(id),
           onTap: children.isEmpty
               ? null
               : () => setState(() => open ? _expanded.remove(id) : _expanded.add(id)),
@@ -566,6 +571,8 @@ class _ReportBar extends StatelessWidget {
     required this.max,
     required this.depth,
     this.onTap,
+    this.onStart,
+    this.running = false,
     this.expanded = false,
     this.muted = false,
   });
@@ -578,6 +585,10 @@ class _ReportBar extends StatelessWidget {
 
   /// Null when the row has nothing to drill into.
   final VoidCallback? onTap;
+
+  /// Null when the row offers no start.
+  final Future<void> Function()? onStart;
+  final bool running;
   final bool expanded;
 
   /// The synthetic "time on this node itself" row, which is a remainder rather
@@ -594,50 +605,59 @@ class _ReportBar extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.only(left: depth * 14.0, bottom: root ? 12 : 8),
-      child: NeoPressable(
-        onTap: onTap,
-        shadowOffset: root ? 5 : 3,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                // A fixed slot, so labels line up whether or not a row drills.
-                SizedBox(
-                  width: 16,
-                  child: Text(
-                    onTap == null ? '' : (expanded ? '▾' : '▸'),
-                    style: mono(context, size: size, weight: FontWeight.w800, color: t.muted),
+      child: Semantics(
+        selected: running,
+        child: NeoPressable(
+          onTap: onTap,
+          fill: running ? runningRowFill(context) : null,
+          shadowOffset: root ? 5 : 3,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  // A fixed slot, so labels line up whether or not a row drills.
+                  SizedBox(
+                    width: 16,
+                    child: Text(
+                      onTap == null ? '' : (expanded ? '▾' : '▸'),
+                      style: mono(context, size: size, weight: FontWeight.w800, color: t.muted),
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(context, size: size, weight: FontWeight.w700, color: ink),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: size, weight: FontWeight.w700, color: ink),
+                    ),
                   ),
-                ),
-                Text(
-                  formatDurationHm(value),
-                  style: mono(context, size: size, weight: FontWeight.w800, color: ink),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Container(
-              height: root ? 22 : 16,
-              decoration: BoxDecoration(
-                color: t.surface2,
-                border: Border.all(color: t.line, width: root ? 3 : 2),
+                  Text(
+                    formatDurationHm(value),
+                    style: mono(context, size: size, weight: FontWeight.w800, color: ink),
+                  ),
+                  const SizedBox(width: 8),
+                  if (onStart == null)
+                    StartChip.slot()
+                  else
+                    StartChip(label: 'start in new block', onTap: onStart!),
+                ],
               ),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: frac.clamp(0.0, 1.0),
-                child: Container(color: color),
+              const SizedBox(height: 6),
+              Container(
+                height: root ? 22 : 16,
+                decoration: BoxDecoration(
+                  color: t.surface2,
+                  border: Border.all(color: t.line, width: root ? 3 : 2),
+                ),
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: frac.clamp(0.0, 1.0),
+                  child: Container(color: color),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

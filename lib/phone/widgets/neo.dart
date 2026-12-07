@@ -94,6 +94,12 @@ class NeoSectionHeader extends StatelessWidget {
   }
 }
 
+/// The [NeoPressable.fill] of a row whose activity is running now.
+Color runningRowFill(BuildContext context) {
+  final t = neo(context);
+  return Color.alphaBlend(t.brand.withValues(alpha: .12), t.surface);
+}
+
 /// Hard-shadow pressable. On press it translates by the shadow offset and
 /// collapses the shadow to zero (physical-button feel), ~120ms.
 ///

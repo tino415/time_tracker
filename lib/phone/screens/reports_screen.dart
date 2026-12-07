@@ -605,56 +605,59 @@ class _ReportBar extends StatelessWidget {
 
     return Padding(
       padding: EdgeInsets.only(left: depth * 14.0, bottom: root ? 12 : 8),
-      child: NeoPressable(
-        onTap: onTap,
-        fill: running ? runningRowFill(context) : null,
-        shadowOffset: root ? 5 : 3,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                // A fixed slot, so labels line up whether or not a row drills.
-                SizedBox(
-                  width: 16,
-                  child: Text(
-                    onTap == null ? '' : (expanded ? '▾' : '▸'),
-                    style: mono(context, size: size, weight: FontWeight.w800, color: t.muted),
+      child: Semantics(
+        selected: running,
+        child: NeoPressable(
+          onTap: onTap,
+          fill: running ? runningRowFill(context) : null,
+          shadowOffset: root ? 5 : 3,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  // A fixed slot, so labels line up whether or not a row drills.
+                  SizedBox(
+                    width: 16,
+                    child: Text(
+                      onTap == null ? '' : (expanded ? '▾' : '▸'),
+                      style: mono(context, size: size, weight: FontWeight.w800, color: t.muted),
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(context, size: size, weight: FontWeight.w700, color: ink),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: size, weight: FontWeight.w700, color: ink),
+                    ),
                   ),
-                ),
-                Text(
-                  formatDurationHm(value),
-                  style: mono(context, size: size, weight: FontWeight.w800, color: ink),
-                ),
-                const SizedBox(width: 8),
-                if (onStart == null)
-                  StartChip.slot()
-                else
-                  StartChip(label: 'start in new block', onTap: onStart!),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Container(
-              height: root ? 22 : 16,
-              decoration: BoxDecoration(
-                color: t.surface2,
-                border: Border.all(color: t.line, width: root ? 3 : 2),
+                  Text(
+                    formatDurationHm(value),
+                    style: mono(context, size: size, weight: FontWeight.w800, color: ink),
+                  ),
+                  const SizedBox(width: 8),
+                  if (onStart == null)
+                    StartChip.slot()
+                  else
+                    StartChip(label: 'start in new block', onTap: onStart!),
+                ],
               ),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: frac.clamp(0.0, 1.0),
-                child: Container(color: color),
+              const SizedBox(height: 6),
+              Container(
+                height: root ? 22 : 16,
+                decoration: BoxDecoration(
+                  color: t.surface2,
+                  border: Border.all(color: t.line, width: root ? 3 : 2),
+                ),
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: frac.clamp(0.0, 1.0),
+                  child: Container(color: color),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

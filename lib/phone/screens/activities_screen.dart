@@ -91,69 +91,72 @@ class _ActivityRow extends ConsumerWidget {
 
     return Padding(
       padding: EdgeInsets.only(left: depth * 18.0),
-      child: NeoPressable(
-        shadowOffset: depth == 0 ? 5 : 3,
-        fill: running ? runningRowFill(context) : null,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        onTap: () => showActivityEditor(context, ref, existing: a),
-        onLongPress: () => _showRowActions(context, ref, a),
-        child: Row(
-          children: [
-            if (childCount > 0)
+      child: Semantics(
+        selected: running,
+        child: NeoPressable(
+          shadowOffset: depth == 0 ? 5 : 3,
+          fill: running ? runningRowFill(context) : null,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          onTap: () => showActivityEditor(context, ref, existing: a),
+          onLongPress: () => _showRowActions(context, ref, a),
+          child: Row(
+            children: [
+              if (childCount > 0)
+                GestureDetector(
+                  onTap: () => _toggleExpanded(ref, id),
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 10, top: 4, bottom: 4),
+                    child: Text(
+                      '${open ? '▾' : '▸'} $childCount',
+                      style: mono(context, size: 13, weight: FontWeight.w800, color: t.muted),
+                    ),
+                  ),
+                ),
+              NeoSwatch(parseHexColor(a.color)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      a.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, weight: FontWeight.w800),
+                    ),
+                    if (a.externalId != null)
+                      Text(
+                        a.externalId!,
+                        style: mono(context, size: 11, weight: FontWeight.w700, color: t.brand),
+                      ),
+                  ],
+                ),
+              ),
               GestureDetector(
-                onTap: () => _toggleExpanded(ref, id),
+                onTap: () =>
+                    ref.read(activityRepositoryProvider).setBookmarked(a.syncId, !a.bookmarked),
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 10, top: 4, bottom: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   child: Text(
-                    '${open ? '▾' : '▸'} $childCount',
-                    style: mono(context, size: 13, weight: FontWeight.w800, color: t.muted),
-                  ),
-                ),
-              ),
-            NeoSwatch(parseHexColor(a.color)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    a.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mono(context, weight: FontWeight.w800),
-                  ),
-                  if (a.externalId != null)
-                    Text(
-                      a.externalId!,
-                      style: mono(context, size: 11, weight: FontWeight.w700, color: t.brand),
+                    a.bookmarked ? '★' : '☆',
+                    style: mono(
+                      context,
+                      size: 20,
+                      weight: FontWeight.w800,
+                      color: a.bookmarked ? t.brand : t.muted,
                     ),
-                ],
-              ),
-            ),
-            GestureDetector(
-              onTap: () =>
-                  ref.read(activityRepositoryProvider).setBookmarked(a.syncId, !a.bookmarked),
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                child: Text(
-                  a.bookmarked ? '★' : '☆',
-                  style: mono(
-                    context,
-                    size: 20,
-                    weight: FontWeight.w800,
-                    color: a.bookmarked ? t.brand : t.muted,
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            StartChip(
-              label: 'start in new block',
-              onTap: () => ref.read(trackerControllerProvider).switchTo(a.syncId),
-            ),
-          ],
+              const SizedBox(width: 8),
+              StartChip(
+                label: 'start in new block',
+                onTap: () => ref.read(trackerControllerProvider).switchTo(a.syncId),
+              ),
+            ],
+          ),
         ),
       ),
     );

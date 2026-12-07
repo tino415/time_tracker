@@ -24,11 +24,6 @@ class StartChip extends StatefulWidget {
   State<StartChip> createState() => _StartChipState();
 }
 
-Color runningRowFill(BuildContext context) {
-  final t = neo(context);
-  return Color.alphaBlend(t.brand.withValues(alpha: .12), t.surface);
-}
-
 /// A second tap before the first start is written would open a second block
 /// for the same activity, so taps are ignored until it is.
 class _StartChipState extends State<StartChip> {

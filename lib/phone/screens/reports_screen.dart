@@ -279,9 +279,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           max: max,
           depth: depth,
           expanded: open,
-          onStart: (current?.tracksExactly(id) ?? false)
-              ? null
-              : () => ref.read(trackerControllerProvider).switchTo(id),
+          running: current?.tracks(id) ?? false,
+          onStart: () => ref.read(trackerControllerProvider).switchTo(id),
           onTap: children.isEmpty
               ? null
               : () => setState(() => open ? _expanded.remove(id) : _expanded.add(id)),
@@ -573,6 +572,7 @@ class _ReportBar extends StatelessWidget {
     required this.depth,
     this.onTap,
     this.onStart,
+    this.running = false,
     this.expanded = false,
     this.muted = false,
   });
@@ -588,6 +588,7 @@ class _ReportBar extends StatelessWidget {
 
   /// Null when the row offers no start.
   final Future<void> Function()? onStart;
+  final bool running;
   final bool expanded;
 
   /// The synthetic "time on this node itself" row, which is a remainder rather
@@ -606,6 +607,7 @@ class _ReportBar extends StatelessWidget {
       padding: EdgeInsets.only(left: depth * 14.0, bottom: root ? 12 : 8),
       child: NeoPressable(
         onTap: onTap,
+        fill: running ? runningRowFill(context) : null,
         shadowOffset: root ? 5 : 3,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

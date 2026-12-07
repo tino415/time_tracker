@@ -87,12 +87,13 @@ class _ActivityRow extends ConsumerWidget {
     final depth = tree.depthOf(id);
     final childCount = tree.childrenOf(id).length;
     final open = ref.watch(expandedActivityIdsProvider).contains(id);
-    final running = ref.watch(currentBlockProvider)?.tracksExactly(id) ?? false;
+    final running = ref.watch(currentBlockProvider)?.tracks(id) ?? false;
 
     return Padding(
       padding: EdgeInsets.only(left: depth * 18.0),
       child: NeoPressable(
         shadowOffset: depth == 0 ? 5 : 3,
+        fill: running ? runningRowFill(context) : null,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         onTap: () => showActivityEditor(context, ref, existing: a),
         onLongPress: () => _showRowActions(context, ref, a),
@@ -148,13 +149,10 @@ class _ActivityRow extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 8),
-            if (running)
-              StartChip.slot()
-            else
-              StartChip(
-                label: 'start in new block',
-                onTap: () => ref.read(trackerControllerProvider).switchTo(a.syncId),
-              ),
+            StartChip(
+              label: 'start in new block',
+              onTap: () => ref.read(trackerControllerProvider).switchTo(a.syncId),
+            ),
           ],
         ),
       ),

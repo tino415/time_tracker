@@ -29,8 +29,7 @@ class Block {
 
   bool get isOpen => end == null;
 
-  bool tracksExactly(String activityId) =>
-      activities.length == 1 && activities.single.syncId == activityId;
+  bool tracks(String activityId) => activities.any((a) => a.syncId == activityId);
 
   String? get comment => change.comment;
 

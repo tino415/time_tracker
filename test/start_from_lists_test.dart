@@ -76,6 +76,28 @@ Finder _startChipOn(Type screen, String rowText) => find.descendant(
   matching: _startChips(screen),
 );
 
+const _allActivities = [
+  'Work',
+  'Payout',
+  'Time tracker',
+  'CU-1 Refund webhook',
+  'CU-2 Payout report',
+  'Break',
+];
+
+bool _highlighted(WidgetTester tester, Type screen, String rowText) =>
+    tester
+        .widget<NeoPressable>(
+          find
+              .ancestor(
+                of: inScreen(screen, find.text(rowText)),
+                matching: find.byType(NeoPressable),
+              )
+              .first,
+        )
+        .fill !=
+    null;
+
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(PhoneApp)));
 
@@ -144,15 +166,30 @@ void main() {
     await disposeApp(tester);
   });
 
-  testWidgets('only the running activity has no start on Activities', (tester) async {
+  testWidgets('the running row starts its activity again in a new block', (tester) async {
+    final db = await bootApp(tester, viewport: _phone, seed: _seed);
+    await _openActivitiesUnfolded(tester);
+
+    await tester.tap(_startChipOn(ActivitiesScreen, 'Time tracker'));
+    await settle(tester);
+
+    expect(await DriftChangeRepository(db).loadChanges(), hasLength(6));
+    expect(_runningNames(tester), ['Time tracker']);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('every Activities row has a start, and only the running one is highlighted', (
+    tester,
+  ) async {
     await bootApp(tester, viewport: _phone, seed: _seed);
     await _openActivitiesUnfolded(tester);
 
-    expect(_startChipOn(ActivitiesScreen, 'Time tracker'), findsNothing);
-    for (final name in ['Work', 'Payout', 'CU-1 Refund webhook', 'CU-2 Payout report', 'Break']) {
+    for (final name in _allActivities) {
       expect(_startChipOn(ActivitiesScreen, name), findsOneWidget, reason: name);
+      expect(_highlighted(tester, ActivitiesScreen, name), name == 'Time tracker', reason: name);
     }
-    expect(_startChips(ActivitiesScreen), findsNWidgets(5));
+    expect(_startChips(ActivitiesScreen), findsNWidgets(6));
 
     await disposeApp(tester);
   });
@@ -170,13 +207,18 @@ void main() {
     await disposeApp(tester);
   });
 
-  testWidgets('the direct bar and the running activity have no start on Reports', (tester) async {
+  testWidgets('only the direct bar has no start on Reports, and the running bar is highlighted', (
+    tester,
+  ) async {
     await bootApp(tester, viewport: _phone, seed: _seed);
     await _openLastWeekReportDrilled(tester);
 
     expect(_startChipOn(ReportsScreen, 'direct'), findsNothing);
-    expect(_startChipOn(ReportsScreen, 'Time tracker'), findsNothing);
-    expect(_startChips(ReportsScreen), findsNWidgets(5));
+    for (final name in _allActivities) {
+      expect(_startChipOn(ReportsScreen, name), findsOneWidget, reason: name);
+      expect(_highlighted(tester, ReportsScreen, name), name == 'Time tracker', reason: name);
+    }
+    expect(_startChips(ReportsScreen), findsNWidgets(6));
 
     await disposeApp(tester);
   });

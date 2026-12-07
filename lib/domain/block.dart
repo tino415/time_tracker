@@ -29,6 +29,9 @@ class Block {
 
   bool get isOpen => end == null;
 
+  bool tracksExactly(String activityId) =>
+      activities.length == 1 && activities.single.syncId == activityId;
+
   String? get comment => change.comment;
 
   /// Wall-clock length. For the open block this measures up to [now].

@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/database.dart';
 import '../../data/pointer_signal.dart';
 import '../../data/providers.dart';
+import '../../data/tracker_controller.dart';
 import '../../domain/activity_tree.dart';
 import '../../format.dart';
 import '../../theme/tokens.dart';
 import '../widgets/activity_editor.dart';
 import '../widgets/block_actions.dart';
 import '../widgets/neo.dart';
+import '../widgets/start_chip.dart';
 
 final expandedActivityIdsProvider = StateProvider<Set<String>>((_) => const {});
 
@@ -85,6 +87,7 @@ class _ActivityRow extends ConsumerWidget {
     final depth = tree.depthOf(id);
     final childCount = tree.childrenOf(id).length;
     final open = ref.watch(expandedActivityIdsProvider).contains(id);
+    final running = ref.watch(currentBlockProvider)?.tracksExactly(id) ?? false;
 
     return Padding(
       padding: EdgeInsets.only(left: depth * 18.0),
@@ -144,6 +147,14 @@ class _ActivityRow extends ConsumerWidget {
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+            if (running)
+              StartChip.slot()
+            else
+              StartChip(
+                label: 'start in new block',
+                onTap: () => ref.read(trackerControllerProvider).switchTo(a.syncId),
+              ),
           ],
         ),
       ),

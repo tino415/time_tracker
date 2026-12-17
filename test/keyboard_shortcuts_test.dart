@@ -12,6 +12,7 @@
 // while a field has focus". Get that wrong and "s" cannot be typed into a note.
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
@@ -94,6 +95,43 @@ Future<void> _go(
 }) async {
   await _press(tester, PhysicalKeyboardKey.keyG, LogicalKeyboardKey.keyG, platform: platform);
   await _press(tester, physical, legend, platform: platform);
+}
+
+/// A key with scan code 0 and a physical key on the Android plane.
+Future<void> _pressWithoutScanCode(
+  WidgetTester tester,
+  LogicalKeyboardKey key,
+  int androidKeyCode,
+) async {
+  final label = key.keyLabel.toLowerCase();
+  final character = label.length == 1 ? label : null;
+  for (final down in [true, false]) {
+    // ignore: deprecated_member_use, the same path flutter_test simulates keys through
+    ServicesBinding.instance.keyEventManager.handleKeyData(
+      ui.KeyData(
+        type: down ? ui.KeyEventType.down : ui.KeyEventType.up,
+        physical: LogicalKeyboardKey.androidPlane | androidKeyCode,
+        logical: key.keyId,
+        timeStamp: Duration.zero,
+        character: down ? character : null,
+        synthesized: false,
+      ),
+    );
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      SystemChannels.keyEvent.name,
+      SystemChannels.keyEvent.codec.encodeMessage(<String, Object?>{
+        'type': down ? 'keydown' : 'keyup',
+        'keymap': 'android',
+        'keyCode': androidKeyCode,
+        'scanCode': 0,
+        'metaState': 0,
+        if (down && character != null) 'codePoint': character.codeUnitAt(0),
+        if (down && character != null) 'character': character,
+      }),
+      (_) {},
+    );
+  }
+  await settle(tester);
 }
 
 /// A key held with the platform's own command modifier — the one exception to
@@ -1188,4 +1226,31 @@ void main() {
       });
     });
   }
+
+  testWidgets('keys with no scan code still match by their letter', (tester) async {
+    await bootApp(tester, viewport: _desktop, seed: _seed);
+
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyG, 35);
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyR, 46);
+    expect(inScreen(ReportsScreen, find.text('This week')), findsOneWidget);
+
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyH, 36);
+    expect(inScreen(ReportsScreen, find.text('This week')), findsNothing);
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyL, 40);
+    expect(inScreen(ReportsScreen, find.text('This week')), findsOneWidget);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('Escape with no scan code still cancels a prefix', (tester) async {
+    await bootApp(tester, viewport: _desktop, seed: _seed);
+
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyG, 35);
+    expect(find.text('g …'), findsOneWidget);
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.escape, 111);
+
+    expect(find.text('g …'), findsNothing);
+
+    await disposeApp(tester);
+  });
 }

@@ -119,6 +119,27 @@ double? _focusedX() {
   return box.localToGlobal(box.size.center(Offset.zero)).dx;
 }
 
+/// What Android reports as the window's top inset — a status bar on a phone, a
+/// title bar in a desktop window.
+Future<void> _setTopInset(WidgetTester tester, double top) async {
+  tester.view.padding = FakeViewPadding(top: top);
+  tester.view.viewPadding = FakeViewPadding(top: top);
+  addTearDown(tester.view.resetPadding);
+  addTearDown(tester.view.resetViewPadding);
+  await tester.pump();
+}
+
+/// What `MainActivity` measures: how far below the top of its own window the
+/// app is drawn.
+Future<void> _reportViewTopInWindow(WidgetTester tester, double top) async {
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    'time_tracker/window',
+    const StandardMethodCodec().encodeMethodCall(MethodCall('viewTopInWindow', top)),
+    (_) {},
+  );
+  await tester.pump();
+}
+
 /// One lap of the traversal ring, as the x of each stop. Ends when a node comes
 /// round again, so the ring is walked exactly once.
 Future<List<double>> _ring(WidgetTester tester) async {
@@ -414,5 +435,86 @@ void main() {
     expect(tester.getCenter(find.text('Three')).dy, tester.getCenter(find.text('One')).dy);
 
     await disposeApp(tester);
+  });
+
+  group('a title bar above the window', () {
+    // Samsung DeX draws the bar inside the app's window and reports it as an inset.
+    const titleBar = 32.0;
+
+    Future<double> wordmarkTop(
+      WidgetTester tester, {
+      required Size viewport,
+      required double inset,
+      required double viewTopInWindow,
+    }) async {
+      await _setTopInset(tester, inset);
+      await bootApp(tester, viewport: viewport, seed: _seed);
+      await _reportViewTopInWindow(tester, viewTopInWindow);
+      final top = tester.getTopLeft(find.text('[track]')).dy;
+      await disposeApp(tester);
+      return top;
+    }
+
+    for (final (name, viewport) in [('wide', _desktop), ('phone-width', _phone)]) {
+      testWidgets('a $name app drawn below the bar starts right under it', (tester) async {
+        final bare = await wordmarkTop(tester, viewport: viewport, inset: 0, viewTopInWindow: 0);
+
+        final belowBar = await wordmarkTop(
+          tester,
+          viewport: viewport,
+          inset: titleBar,
+          viewTopInWindow: titleBar,
+        );
+
+        expect(belowBar, bare);
+      });
+
+      testWidgets('a $name app under an overlapping bar keeps clear of it', (tester) async {
+        final bare = await wordmarkTop(tester, viewport: viewport, inset: 0, viewTopInWindow: 0);
+
+        final underBar = await wordmarkTop(
+          tester,
+          viewport: viewport,
+          inset: titleBar,
+          viewTopInWindow: 0,
+        );
+        final halfUnder = await wordmarkTop(
+          tester,
+          viewport: viewport,
+          inset: titleBar,
+          viewTopInWindow: 12,
+        );
+
+        expect(underBar, bare + titleBar);
+        expect(halfUnder, bare + titleBar - 12);
+      });
+    }
+
+    testWidgets('a phone keeps clear of its status bar', (tester) async {
+      final bare = await wordmarkTop(tester, viewport: _phone, inset: 0, viewTopInWindow: 0);
+
+      final statusBar = await wordmarkTop(tester, viewport: _phone, inset: 24, viewTopInWindow: 0);
+
+      expect(statusBar, bare + 24);
+    });
+
+    testWidgets('full screen and back leaves no strip either way', (tester) async {
+      await bootApp(tester, viewport: _desktop, seed: _seed);
+      final bare = tester.getTopLeft(find.text('[track]')).dy;
+
+      await _setTopInset(tester, titleBar);
+      await _reportViewTopInWindow(tester, titleBar);
+      expect(tester.getTopLeft(find.text('[track]')).dy, bare);
+
+      await _setTopInset(tester, 0);
+      await _reportViewTopInWindow(tester, 0);
+      expect(tester.getTopLeft(find.text('[track]')).dy, bare);
+
+      await _setTopInset(tester, titleBar);
+      await _reportViewTopInWindow(tester, titleBar);
+      expect(tester.getTopLeft(find.text('[track]')).dy, bare);
+
+      await disposeApp(tester);
+    });
   });
 }

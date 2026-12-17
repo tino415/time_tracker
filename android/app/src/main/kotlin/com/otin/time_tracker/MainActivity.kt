@@ -1,12 +1,21 @@
 package com.otin.time_tracker
 
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var wearBridge: WearBridge? = null
+    private var windowChannel: MethodChannel? = null
+    private var viewTopInWindow = 0.0
+
+    private val flutterView: View?
+        get() = findViewById(FLUTTER_VIEW_ID)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -25,19 +34,71 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        // Read by TitleBarInset in title_bar_inset.dart.
+        windowChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "time_tracker/window",
+        ).also {
+            it.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "viewTopInWindow" -> result.success(viewTopInWindow)
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
         // Attached on both form factors: one APK, and the protocol is symmetric
         // enough that the phone side is just a different set of message types.
         wearBridge = WearBridge(this, flutterEngine.dartExecutor.binaryMessenger).also { it.attach() }
     }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val view = flutterView ?: return
+        // Ahead of the focusable buttons of a DeX title bar.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) view.isFocusedByDefault = true
+        view.viewTreeObserver.addOnGlobalLayoutListener { reportViewTopInWindow(view) }
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            flutterView?.let { focusWhenPressed(it, event) }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) window.decorView.requestApplyInsets()
+        if (!hasFocus) return
+        window.decorView.requestApplyInsets()
+        if (currentFocus == null) flutterView?.requestFocus()
+        flutterView?.let(::reportViewTopInWindow)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         wearBridge?.detach()
         wearBridge = null
+        windowChannel?.setMethodCallHandler(null)
+        windowChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
+
+    private fun focusWhenPressed(view: View, event: MotionEvent) {
+        if (view.hasFocus() || !view.containsWindowPoint(event.x, event.y)) return
+        view.requestFocus()
+    }
+
+    private fun reportViewTopInWindow(view: View) {
+        val top = view.locationInWindow()[1] / view.resources.displayMetrics.density.toDouble()
+        if (top == viewTopInWindow) return
+        viewTopInWindow = top
+        windowChannel?.invokeMethod("viewTopInWindow", top)
+    }
+
+    private fun View.containsWindowPoint(x: Float, y: Float): Boolean {
+        val (left, top) = locationInWindow()
+        return x >= left && x < left + width && y >= top && y < top + height
+    }
+
+    private fun View.locationInWindow(): IntArray = IntArray(2).also(::getLocationInWindow)
 }

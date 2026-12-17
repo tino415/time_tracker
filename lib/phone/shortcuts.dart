@@ -438,10 +438,22 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
   Timer? _pendingTimer;
 
   @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_takeFocusBackFromRouteScope);
+  }
+
+  @override
   void dispose() {
+    FocusManager.instance.removeListener(_takeFocusBackFromRouteScope);
     _pendingTimer?.cancel();
     _node.dispose();
     super.dispose();
+  }
+
+  void _takeFocusBackFromRouteScope() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary == _node.enclosingScope) _node.requestFocus();
   }
 
   void _arm(ShortcutPrefix prefix) {

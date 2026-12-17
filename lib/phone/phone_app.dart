@@ -11,6 +11,7 @@ import 'screens/now_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/timeline_screen.dart';
 import 'shortcuts.dart';
+import 'title_bar_inset.dart';
 import 'widgets/neo.dart';
 import 'widgets/sync_setup.dart';
 
@@ -38,6 +39,7 @@ class PhoneApp extends ConsumerWidget {
       theme: neoTheme(NeoTokens.light, Brightness.light),
       darkTheme: neoTheme(NeoTokens.dark, Brightness.dark),
       themeMode: ref.watch(themeModeProvider),
+      builder: (_, child) => TitleBarInset(child: child!),
       // Inside the home route, not around the Navigator: a dialog or sheet is a
       // sibling route, so while one is open the bindings are deliberately deaf.
       home: const AppShortcuts(child: _Home()),

@@ -12,9 +12,11 @@
 // while a field has focus". Get that wrong and "s" cannot be typed into a note.
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,17 +71,18 @@ Future<void> _press(
   LogicalKeyboardKey usLegend, {
   LogicalKeyboardKey? logical,
   bool shift = false,
+  String platform = 'web',
 }) async {
   final key = logical ?? usLegend;
-  // Simulated as web events, which is where these bindings are for. It also
-  // sidesteps the raw-keycode tables the desktop simulators need: those map a
-  // *logical* key to a platform keycode, so a character no US keyboard produces
-  // has no entry and cannot be simulated at all.
-  const web = 'web';
-  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: web);
-  await tester.sendKeyDownEvent(key, physicalKey: physical, platform: web);
-  await tester.sendKeyUpEvent(key, physicalKey: physical, platform: web);
-  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: web);
+  // Simulated as web events by default, which is where these bindings started.
+  // It also sidesteps the raw-keycode tables the desktop simulators need: those
+  // map a *logical* key to a platform keycode, so a character no US keyboard
+  // produces has no entry and cannot be simulated at all. Android has a table
+  // for the US letters, which is what a keyboard plugged into the phone sends.
+  if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: platform);
+  await tester.sendKeyDownEvent(key, physicalKey: physical, platform: platform);
+  await tester.sendKeyUpEvent(key, physicalKey: physical, platform: platform);
+  if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: platform);
   await settle(tester);
 }
 
@@ -87,10 +90,48 @@ Future<void> _press(
 Future<void> _go(
   WidgetTester tester,
   PhysicalKeyboardKey physical,
-  LogicalKeyboardKey legend,
+  LogicalKeyboardKey legend, {
+  String platform = 'web',
+}) async {
+  await _press(tester, PhysicalKeyboardKey.keyG, LogicalKeyboardKey.keyG, platform: platform);
+  await _press(tester, physical, legend, platform: platform);
+}
+
+/// A key with scan code 0 and a physical key on the Android plane.
+Future<void> _pressWithoutScanCode(
+  WidgetTester tester,
+  LogicalKeyboardKey key,
+  int androidKeyCode,
 ) async {
-  await _press(tester, PhysicalKeyboardKey.keyG, LogicalKeyboardKey.keyG);
-  await _press(tester, physical, legend);
+  final label = key.keyLabel.toLowerCase();
+  final character = label.length == 1 ? label : null;
+  for (final down in [true, false]) {
+    // ignore: deprecated_member_use, the same path flutter_test simulates keys through
+    ServicesBinding.instance.keyEventManager.handleKeyData(
+      ui.KeyData(
+        type: down ? ui.KeyEventType.down : ui.KeyEventType.up,
+        physical: LogicalKeyboardKey.androidPlane | androidKeyCode,
+        logical: key.keyId,
+        timeStamp: Duration.zero,
+        character: down ? character : null,
+        synthesized: false,
+      ),
+    );
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      SystemChannels.keyEvent.name,
+      SystemChannels.keyEvent.codec.encodeMessage(<String, Object?>{
+        'type': down ? 'keydown' : 'keyup',
+        'keymap': 'android',
+        'keyCode': androidKeyCode,
+        'scanCode': 0,
+        'metaState': 0,
+        if (down && character != null) 'codePoint': character.codeUnitAt(0),
+        if (down && character != null) 'character': character,
+      }),
+      (_) {},
+    );
+  }
+  await settle(tester);
 }
 
 /// A key held with the platform's own command modifier — the one exception to
@@ -123,10 +164,11 @@ Finder _picker() => find.text('what do you want to do?');
 Future<void> _edit(
   WidgetTester tester,
   PhysicalKeyboardKey physical,
-  LogicalKeyboardKey legend,
-) async {
-  await _press(tester, PhysicalKeyboardKey.keyE, LogicalKeyboardKey.keyE);
-  await _press(tester, physical, legend);
+  LogicalKeyboardKey legend, {
+  String platform = 'web',
+}) async {
+  await _press(tester, PhysicalKeyboardKey.keyE, LogicalKeyboardKey.keyE, platform: platform);
+  await _press(tester, physical, legend, platform: platform);
 }
 
 /// The Now search field, wherever it currently sits.
@@ -1086,6 +1128,128 @@ void main() {
       isNot(contains(LogicalKeyboardKey.keyR)),
       reason: 'the binding ran but let the key carry on past it',
     );
+
+    await disposeApp(tester);
+  });
+
+  // A keyboard and mouse on a phone in Samsung DeX.
+  for (final platform in ['web', 'android']) {
+    group('$platform keys', () {
+      for (final pointer in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+        testWidgets('step the week after a ${pointer.name} click from search to Reports', (
+          tester,
+        ) async {
+          await bootApp(tester, viewport: _desktop, seed: _seed);
+          await tester.tap(_searchField(), kind: pointer);
+          await settle(tester);
+          await tester.tap(find.text('REPORTS'), kind: pointer);
+          await settle(tester);
+
+          await _press(
+            tester,
+            PhysicalKeyboardKey.keyH,
+            LogicalKeyboardKey.keyH,
+            platform: platform,
+          );
+          expect(inScreen(ReportsScreen, find.text('This week')), findsNothing);
+          await _press(
+            tester,
+            PhysicalKeyboardKey.keyL,
+            LogicalKeyboardKey.keyL,
+            platform: platform,
+          );
+          expect(inScreen(ReportsScreen, find.text('This week')), findsOneWidget);
+
+          await _go(tester, PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN, platform: platform);
+          expect(inScreen(NowScreen, find.text(_startNow)), findsOneWidget);
+
+          await disposeApp(tester);
+        });
+      }
+
+      testWidgets('work again once the window has its focus back', (tester) async {
+        await bootApp(tester, viewport: _desktop, seed: _seed);
+        await tester.tap(_searchField(), kind: PointerDeviceKind.mouse);
+        await settle(tester);
+        await tester.tap(find.text('REPORTS'), kind: PointerDeviceKind.mouse);
+        await settle(tester);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await settle(tester);
+
+        await _press(tester, PhysicalKeyboardKey.keyH, LogicalKeyboardKey.keyH, platform: platform);
+        expect(inScreen(ReportsScreen, find.text('This week')), findsNothing);
+        await _go(tester, PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN, platform: platform);
+        expect(inScreen(NowScreen, find.text(_startNow)), findsOneWidget);
+
+        await disposeApp(tester);
+      });
+
+      testWidgets('typed into the search field run nothing', (tester) async {
+        final db = await bootApp(tester, viewport: _desktop, seed: _seed);
+        await tester.tap(_searchField(), kind: PointerDeviceKind.mouse);
+        await settle(tester);
+
+        await _press(tester, PhysicalKeyboardKey.keyS, LogicalKeyboardKey.keyS, platform: platform);
+        await _press(tester, PhysicalKeyboardKey.keyG, LogicalKeyboardKey.keyG, platform: platform);
+        await _press(tester, PhysicalKeyboardKey.keyE, LogicalKeyboardKey.keyE, platform: platform);
+
+        expect(await db.select(db.activityChanges).get(), hasLength(1));
+        expect(find.text('g …'), findsNothing);
+        expect(find.text('e …'), findsNothing);
+        expect(tester.widget<TextField>(_searchField()).focusNode?.hasFocus, isTrue);
+
+        await disposeApp(tester);
+      });
+
+      testWidgets('typed into a dialog run nothing behind it', (tester) async {
+        final db = await bootApp(tester, viewport: _desktop, seed: _seed);
+        await _edit(tester, PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN, platform: platform);
+        expect(find.text('NOTE'), findsOneWidget);
+
+        await tester.tap(find.byType(TextField).last, kind: PointerDeviceKind.mouse);
+        await settle(tester);
+        await _press(tester, PhysicalKeyboardKey.keyS, LogicalKeyboardKey.keyS, platform: platform);
+        // Out of the field but still inside the dialog.
+        await tester.tap(find.text('NOTE'), kind: PointerDeviceKind.mouse);
+        await settle(tester);
+        await _press(tester, PhysicalKeyboardKey.keyS, LogicalKeyboardKey.keyS, platform: platform);
+        await _go(tester, PhysicalKeyboardKey.keyR, LogicalKeyboardKey.keyR, platform: platform);
+
+        expect(await db.select(db.activityChanges).get(), hasLength(1));
+        expect(find.text('NOTE'), findsOneWidget);
+        expect(inScreen(ReportsScreen, find.text('PER CATEGORY')), findsNothing);
+
+        await disposeApp(tester);
+      });
+    });
+  }
+
+  testWidgets('keys with no scan code still match by their letter', (tester) async {
+    await bootApp(tester, viewport: _desktop, seed: _seed);
+
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyG, 35);
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyR, 46);
+    expect(inScreen(ReportsScreen, find.text('This week')), findsOneWidget);
+
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyH, 36);
+    expect(inScreen(ReportsScreen, find.text('This week')), findsNothing);
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyL, 40);
+    expect(inScreen(ReportsScreen, find.text('This week')), findsOneWidget);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('Escape with no scan code still cancels a prefix', (tester) async {
+    await bootApp(tester, viewport: _desktop, seed: _seed);
+
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.keyG, 35);
+    expect(find.text('g …'), findsOneWidget);
+    await _pressWithoutScanCode(tester, LogicalKeyboardKey.escape, 111);
+
+    expect(find.text('g …'), findsNothing);
 
     await disposeApp(tester);
   });

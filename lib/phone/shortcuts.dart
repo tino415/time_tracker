@@ -414,6 +414,24 @@ bool _isTyping() {
   return context.findAncestorWidgetOfExactType<EditableText>() != null;
 }
 
+PhysicalKeyboardKey _positionOf(KeyEvent event) {
+  final physical = event.physicalKey;
+  if (!_isMadeUpOnAndroid(physical)) return physical;
+  return _usPositionOfLetter[event.logicalKey] ?? physical;
+}
+
+bool _isMadeUpOnAndroid(PhysicalKeyboardKey key) =>
+    key.usbHidUsage & LogicalKeyboardKey.planeMask == LogicalKeyboardKey.androidPlane;
+
+final _usPositionOfLetter = <LogicalKeyboardKey, PhysicalKeyboardKey>{
+  for (var i = 0; i < 26; i++)
+    LogicalKeyboardKey(LogicalKeyboardKey.keyA.keyId + i): PhysicalKeyboardKey(
+      PhysicalKeyboardKey.keyA.usbHidUsage + i,
+    ),
+  LogicalKeyboardKey.slash: PhysicalKeyboardKey.slash,
+  LogicalKeyboardKey.escape: PhysicalKeyboardKey.escape,
+};
+
 /// Installs the bindings over the app shell.
 ///
 /// Inside the home route rather than above the [Navigator]: a dialog or bottom
@@ -438,10 +456,22 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
   Timer? _pendingTimer;
 
   @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_takeFocusBackFromRouteScope);
+  }
+
+  @override
   void dispose() {
+    FocusManager.instance.removeListener(_takeFocusBackFromRouteScope);
     _pendingTimer?.cancel();
     _node.dispose();
     super.dispose();
+  }
+
+  void _takeFocusBackFromRouteScope() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary == _node.enclosingScope) _node.requestFocus();
   }
 
   void _arm(ShortcutPrefix prefix) {
@@ -474,6 +504,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    final position = _positionOf(event);
     // Cancelling an armed prefix comes first, and does nothing else.
     //
     // Without it the only way out of an armed prefix is to wait for the timeout
@@ -486,9 +517,8 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     // would otherwise swallow it: Escape is claimed below for leaving a field,
     // and Ctrl+G is rejected as somebody else's shortcut.
     if (_pending != null &&
-        (event.physicalKey == PhysicalKeyboardKey.escape ||
-            (event.physicalKey == PhysicalKeyboardKey.keyG &&
-                HardwareKeyboard.instance.isControlPressed))) {
+        (position == PhysicalKeyboardKey.escape ||
+            (position == PhysicalKeyboardKey.keyG && HardwareKeyboard.instance.isControlPressed))) {
       _disarm();
       return KeyEventResult.handled;
     }
@@ -505,7 +535,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     // cost more than the one row it serves.
     if (_isPrimaryModifierHeld() && !HardwareKeyboard.instance.isShiftPressed) {
       for (final b in shortcutBindings) {
-        if (!b.primaryModifier || b.key != event.physicalKey) continue;
+        if (!b.primaryModifier || b.key != position) continue;
         if (b.available?.call(ref) == false) continue;
         _disarm();
         _run(b.action);
@@ -520,7 +550,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     // elsewhere, so the only exit is the mouse. Flutter does not blur a
     // TextField on Escape by itself — inside a dialog the route consumes it
     // first, which is why this only ever sees the case with no route to close.
-    if (event.physicalKey == PhysicalKeyboardKey.escape) {
+    if (position == PhysicalKeyboardKey.escape) {
       if (!_isTyping()) return KeyEventResult.ignored;
       _node.requestFocus();
       return KeyEventResult.handled;
@@ -545,7 +575,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     final screen = _screen();
     for (final b in shortcutBindings) {
       if (b.prefix?.key != wasPending?.key) continue;
-      if (b.key != event.physicalKey || b.shift != shift) continue;
+      if (b.key != position || b.shift != shift) continue;
       if (b.only != null && b.only != screen) continue;
       if (b.available?.call(ref) == false) continue;
       _run(b.action);
@@ -556,7 +586,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     // rather than re-arming forever.
     if (wasPending == null && !shift) {
       for (final p in shortcutPrefixes) {
-        if (p.key != event.physicalKey) continue;
+        if (p.key != position) continue;
         _arm(p);
         return KeyEventResult.handled;
       }

@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -34,17 +35,17 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // Read by TitleBarInset in title_bar_inset.dart.
         windowChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "time_tracker/window",
         ).also {
-            it.setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "viewTopInWindow" -> result.success(viewTopInWindow)
-                    else -> result.notImplemented()
-                }
-            }
+            it.setMethodCallHandler(
+                WindowCallHandler(
+                    flutterView = { flutterView },
+                    viewTopInWindow = { viewTopInWindow },
+                    inputMethodManager = { getSystemService(InputMethodManager::class.java) },
+                ),
+            )
         }
 
         // Attached on both form factors: one APK, and the protocol is symmetric

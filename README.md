@@ -55,6 +55,12 @@ screen (`LOCAL DB · opfs · persistent · isolated`). Browsers only *grant* it 
 installed or sufficiently engaged origins, so a plain tab may legitimately read
 `evictable`; installing the PWA is the reliable way to get `persistent`.
 
+**Moving between screens of different pixel ratio.** `web/flutter_bootstrap.js`
+dispatches `resize` on `visualViewport` when `devicePixelRatio` changes:
+full-page Flutter re-measures only on that event, which a Retina-to-external
+monitor move never fires, and the app otherwise draws into the top-left part
+of the window.
+
 `just web-smoke` checks all of this in a real browser: the headers, the wasm MIME
 type, cross-origin isolation, that drift's database really lands in OPFS, that it
 survives a reload, and that the app still loads with the network cut.

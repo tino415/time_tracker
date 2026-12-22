@@ -6,6 +6,7 @@ import '../data/manual_sync.dart';
 import '../data/sync_service.dart';
 import '../theme/tokens.dart';
 import 'breakpoints.dart';
+import 'input_method_restart.dart';
 import 'screens/activities_screen.dart';
 import 'screens/now_screen.dart';
 import 'screens/reports_screen.dart';
@@ -39,7 +40,7 @@ class PhoneApp extends ConsumerWidget {
       theme: neoTheme(NeoTokens.light, Brightness.light),
       darkTheme: neoTheme(NeoTokens.dark, Brightness.dark),
       themeMode: ref.watch(themeModeProvider),
-      builder: (_, child) => TitleBarInset(child: child!),
+      builder: (_, child) => TitleBarInset(child: InputMethodRestart(child: child!)),
       // Inside the home route, not around the Navigator: a dialog or sheet is a
       // sibling route, so while one is open the bindings are deliberately deaf.
       home: const AppShortcuts(child: _Home()),

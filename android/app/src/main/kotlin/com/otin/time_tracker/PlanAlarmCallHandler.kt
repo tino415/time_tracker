@@ -3,12 +3,14 @@ package com.otin.time_tracker
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -18,7 +20,7 @@ class PlanAlarmCallHandler(private val activity: Activity) : MethodChannel.Metho
     private val notificationManager = activity.getSystemService(NotificationManager::class.java)
     private val asked = activity.getSharedPreferences("plan_alarm", Context.MODE_PRIVATE)
 
-    private var awaitingPermission: MethodChannel.Result? = null
+    private val awaitingPermission = mutableListOf<MethodChannel.Result>()
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -62,11 +64,14 @@ class PlanAlarmCallHandler(private val activity: Activity) : MethodChannel.Metho
     }
 
     private fun requestAccess(result: MethodChannel.Result) {
+        if (awaitingPermission.isNotEmpty()) {
+            awaitingPermission += result
+            return
+        }
         val permissionDialogCanShow = permissionDialogCanShow()
         asked.edit().putBoolean(ASKED, true).apply()
         if (permissionDialogCanShow) {
-            answerAwaiting()
-            awaitingPermission = result
+            awaitingPermission += result
             activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
             return
         }
@@ -90,7 +95,7 @@ class PlanAlarmCallHandler(private val activity: Activity) : MethodChannel.Metho
 
     private fun askForExactAlarms() {
         if (alarm.canBeExact() || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        activity.startActivity(
+        openIfPresent(
             Intent(
                 Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                 Uri.fromParts("package", activity.packageName, null),
@@ -99,15 +104,24 @@ class PlanAlarmCallHandler(private val activity: Activity) : MethodChannel.Metho
     }
 
     private fun openNotificationSettings() {
-        activity.startActivity(
+        openIfPresent(
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
         )
     }
 
+    private fun openIfPresent(settings: Intent) {
+        try {
+            activity.startActivity(settings)
+        } catch (e: ActivityNotFoundException) {
+            Log.w("PlanAlarm", "this device has no screen for ${settings.action}")
+        }
+    }
+
     private fun answerAwaiting() {
-        awaitingPermission?.success(access())
-        awaitingPermission = null
+        val access = access()
+        awaitingPermission.forEach { it.success(access) }
+        awaitingPermission.clear()
     }
 
     companion object {

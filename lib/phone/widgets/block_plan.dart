@@ -193,8 +193,12 @@ class _PlanSheetState extends ConsumerState<_PlanSheet> {
 
   bool get _isTyped => _typed.text.trim().isNotEmpty;
 
-  /// Null while what is typed names no time later today.
-  DateTime? _untilAt(DateTime now) => _isTyped ? parsePlanInput(_typed.text, now: now) : _picked;
+  /// Null while what is typed names no time later today, and once the picked end
+  /// has come with the sheet still open.
+  DateTime? _untilAt(DateTime now) {
+    if (_isTyped) return parsePlanInput(_typed.text, now: now);
+    return isPlanOver(_picked, now) ? null : _picked;
+  }
 
   void _save() {
     final until = _untilAt(clock.now());

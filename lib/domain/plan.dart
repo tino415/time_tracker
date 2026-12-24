@@ -38,11 +38,12 @@ class PlanAlert {
   int get hashCode => Object.hash(changeId, startedAt, endsAt, title, body);
 }
 
-/// The alert [current] is still due, or null for a block that is closed, has no
-/// plan, or is already past it.
+/// The alert [current] is still due, or null for a block that is closed, tracks
+/// nothing, has no plan, or is already past it.
 PlanAlert? planAlertFor(Block? current, DateTime now) {
   final end = current?.change.plannedEnd;
-  if (current == null || !current.isOpen || end == null || !end.isAfter(now)) return null;
+  if (current == null || !current.isOpen || current.activities.isEmpty) return null;
+  if (end == null || isPlanOver(end, now)) return null;
   return PlanAlert(
     changeId: current.change.syncId,
     startedAt: current.start,
@@ -60,7 +61,7 @@ bool isPlanOver(DateTime plannedEnd, DateTime now) => !plannedEnd.isAfter(now);
 /// as nothing left and "1m over" is a whole minute.
 String planRowText(Block block, DateTime now) {
   final end = block.change.plannedEnd!;
-  final until = 'until ${formatTimeOfDay(end)}';
+  final until = 'until ${formatTimestamp(end, now)}';
   if (!isPlanOver(end, now)) return '$until · ${timeUntil(end, now)} left';
 
   final over = now.difference(end);

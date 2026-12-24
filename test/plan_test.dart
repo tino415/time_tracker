@@ -54,6 +54,13 @@ void main() {
       expect(planRowText(block, _at(14, 28, 59)), 'planned until 14:25 · 3m over');
     });
 
+    test('names the day of an end that is not today', () {
+      expect(
+        planRowText(block, DateTime(2026, 1, 6, 9, 25)),
+        'planned until Mon 14:25 · 19h 00m over',
+      );
+    });
+
     test('spells out hours', () {
       expect(planRowText(block, _at(12, 55)), 'until 14:25 · 1h 30m left');
     });
@@ -91,6 +98,11 @@ void main() {
     test('is null for a closed block', () {
       final closed = _block(plannedEnd: _at(14, 25), end: _at(14, 5));
       expect(planAlertFor(closed, _at(14, 7)), isNull);
+    });
+
+    test('is null once the activities of the block are deleted', () {
+      final empty = _block(plannedEnd: _at(14, 25), activities: const []);
+      expect(planAlertFor(empty, _at(14, 7)), isNull);
     });
 
     test('is null with no plan and with nothing running', () {

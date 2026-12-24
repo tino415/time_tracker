@@ -83,7 +83,9 @@ class BrowserPlanAlerts implements PlanAlerts {
     }
   }
 
-  bool get _supported => web.window.has('Notification');
+  /// Android browsers have the class but throw when it is constructed.
+  bool get _supported =>
+      web.window.has('Notification') && defaultTargetPlatform != TargetPlatform.android;
 
   PlanAlertAccess _accessFrom(String permission) => switch (permission) {
     'granted' => PlanAlertAccess.granted,

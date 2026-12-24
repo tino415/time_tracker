@@ -5,6 +5,7 @@ import 'providers.dart';
 import 'sync_account.dart';
 import 'sync_store.dart';
 import 'sync_transport.dart';
+import 'wear_sync.dart' show isWatchProvider;
 
 /// The outcome of one sync, for the UI's status line.
 class SyncResult {
@@ -161,7 +162,7 @@ final syncConfigProvider = Provider<SyncConfig>((ref) {
 });
 
 final syncStoreProvider = Provider<SyncStore>((ref) {
-  return SyncStore(ref.watch(databaseProvider));
+  return SyncStore(ref.watch(databaseProvider), pushesPlans: !ref.watch(isWatchProvider));
 });
 
 /// Null until this device has both a server and an account — which is the state

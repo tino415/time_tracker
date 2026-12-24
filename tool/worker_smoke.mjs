@@ -191,6 +191,18 @@ try {
   const c2 = (body.changes ?? []).find((c) => c.syncId === 'c2');
   check('a change without a plan has none', c2?.plannedEnd === null, String(c2?.plannedEnd));
 
+  const pushC1 = async (dto) => {
+    const { changes } = await (
+      await sync({ cursor: null, changes: [{ syncId: 'c1', changedAt: start, activityIds: ['a'], comment: 'first', ...dto }] })
+    ).json();
+    return changes?.find((c) => c.syncId === 'c1');
+  };
+  const nudged = await pushC1({ version: 2, changedAt: start - 60000 });
+  check('an edit that does not name the plan keeps it', nudged?.plannedEnd === start + 1500000, String(nudged?.plannedEnd));
+  check('and still takes effect', nudged?.changedAt === start - 60000, String(nudged?.changedAt));
+  const dropped = await pushC1({ version: 3, plannedEnd: null });
+  check('an explicit null drops the plan', dropped?.plannedEnd === null, String(dropped?.plannedEnd));
+
   // --- tombstones ----------------------------------------------------------
   body = await (await sync({ cursor: null, activities: [activity('gone', 'Gone', 2, { deletedAt: start })] })).json();
   const tombstone = (body.activities ?? []).find((a) => a.syncId === 'gone');

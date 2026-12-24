@@ -69,7 +69,7 @@ class FakeServer implements SyncTransport {
         rejected.add(dto.syncId);
         continue;
       }
-      changes[dto.syncId] = dto;
+      changes[dto.syncId] = dto.namesPlan ? dto : _withPlanOf(dto, stored);
       _seq[dto.syncId] = _next++;
     }
 
@@ -111,6 +111,16 @@ class FakeServer implements SyncTransport {
     );
   }
 
+  ChangeDto _withPlanOf(ChangeDto dto, ChangeDto? stored) => ChangeDto(
+    syncId: dto.syncId,
+    changedAt: dto.changedAt,
+    comment: dto.comment,
+    plannedEnd: stored?.plannedEnd,
+    version: dto.version,
+    deletedAt: dto.deletedAt,
+    activityIds: dto.activityIds,
+  );
+
   List<T> _page<T>(List<T> rows) {
     final size = pageSize;
     return size == null || rows.length <= size ? rows : rows.sublist(0, size);
@@ -122,11 +132,11 @@ class FakeServer implements SyncTransport {
 
 /// One device: its own database, repositories and sync service.
 class Device {
-  Device(this.server, {this.backend = 'https://example.test/'}) {
+  Device(this.server, {this.backend = 'https://example.test/', bool pushesPlans = true}) {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     activities = DriftActivityRepository(db);
     changes = DriftChangeRepository(db);
-    store = SyncStore(db);
+    store = SyncStore(db, pushesPlans: pushesPlans);
     sync = SyncService(store: store, transport: server, backend: backend);
   }
 
@@ -157,6 +167,67 @@ void main() {
   });
 
   tearDown(() => phone.close());
+
+  test('a plan set and dropped on one device reaches the other', () async {
+    final web = Device(server);
+    addTearDown(web.close);
+    final work = await phone.activities.createActivity(name: 'Work', color: '#4F8FEE');
+    final block = await phone.changes.switchTo(work.syncId, at: DateTime(2026, 1, 5, 14));
+    final plannedEnd = DateTime(2026, 1, 5, 14, 25);
+    await phone.changes.setPlannedEnd(block.syncId, plannedEnd);
+    await phone.sync.syncNow();
+    await web.sync.syncNow();
+    expect((await web.changes.changeById(block.syncId))!.plannedEnd, plannedEnd);
+
+    await web.changes.setPlannedEnd(block.syncId, null);
+    await web.sync.syncNow();
+    await phone.sync.syncNow();
+    expect((await phone.changes.changeById(block.syncId))!.plannedEnd, isNull);
+  });
+
+  test('an edit from the watch, which may not know the plan, leaves it in place', () async {
+    final watch = Device(server, pushesPlans: false);
+    addTearDown(watch.close);
+    final work = await phone.activities.createActivity(name: 'Work', color: '#4F8FEE');
+    final block = await phone.changes.switchTo(work.syncId, at: DateTime(2026, 1, 5, 14));
+    await phone.sync.syncNow();
+    await watch.sync.syncNow();
+
+    final plannedEnd = DateTime(2026, 1, 5, 14, 25);
+    await phone.changes.setPlannedEnd(block.syncId, plannedEnd);
+    await phone.sync.syncNow();
+
+    // The relay brings the watch to the phone's version, without the plan.
+    final corrected = DateTime(2026, 1, 5, 13, 50);
+    await watch.changes.setComment(block.syncId, 'standup');
+    await watch.changes.setChangedAt(block.syncId, corrected);
+    await watch.sync.syncNow();
+    await phone.sync.syncNow();
+
+    for (final device in [phone, watch]) {
+      final row = (await device.changes.changeById(block.syncId))!;
+      expect(row.changedAt, corrected);
+      expect(row.plannedEnd, plannedEnd);
+    }
+  });
+
+  test('a server that does not know plans leaves the local one in place', () async {
+    final work = await phone.activities.createActivity(name: 'Work', color: '#4F8FEE');
+    final block = await phone.changes.switchTo(work.syncId, at: DateTime(2026, 1, 5, 14));
+    final plannedEnd = DateTime(2026, 1, 5, 14, 25);
+    await phone.changes.setPlannedEnd(block.syncId, plannedEnd);
+    final planned = (await phone.changes.changeById(block.syncId))!;
+
+    final echo = {
+      'syncId': block.syncId,
+      'changedAt': planned.changedAt.millisecondsSinceEpoch,
+      'version': planned.version + 1,
+      'activityIds': [work.syncId],
+    };
+    expect(await phone.store.applyRemoteChange(ChangeDto.fromJson(echo)!), isTrue);
+
+    expect((await phone.changes.changeById(block.syncId))!.plannedEnd, plannedEnd);
+  });
 
   // Observed in the wild (2026-08-10): one device sat on the same cursor for a
   // day, pushing its own blocks and receiving nothing, because a parent it did

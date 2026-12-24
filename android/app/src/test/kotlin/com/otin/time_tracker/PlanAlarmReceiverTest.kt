@@ -87,6 +87,17 @@ class PlanAlarmReceiverTest {
     }
 
     @Test
+    fun `notifies when the watch merged its own switch back while the app was closed`() {
+        cache(bookmarksPayload())
+        park("switch", """{"changeSyncId":"c2","activityId":"a2","at":${STARTED_AT + 60_000}}""")
+        park("merge", """{"changeSyncId":"c2","version":2}""")
+
+        fire(plan(changeId = "c1"))
+
+        assertTrue(shownNotification() != null)
+    }
+
+    @Test
     fun `notifies when what the watch parked is about an earlier block`() {
         cache(bookmarksPayload())
         park("switch", """{"changeSyncId":"c0","activityId":"a2","at":${STARTED_AT - 60_000}}""")

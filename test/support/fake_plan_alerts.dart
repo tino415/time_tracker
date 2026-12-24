@@ -12,7 +12,6 @@ class FakePlanAlerts implements PlanAlerts {
   int requests = 0;
   PlanAlert? armed;
 
-  /// `arm 14:25`-style log of what the platform was told, in order.
   final calls = <String>[];
 
   @override

@@ -78,16 +78,21 @@ object WearQueue {
         }
     }
 
-    /** Whether a parked message ends the block that [changeId] opened at [startedAt]. Leaves the queue as it is. */
-    fun endsBlock(file: File, changeId: String, startedAt: Long): Boolean =
-        synchronized(lock) { read(file) }.any {
-            val payload = it.optJSONObject("payload") ?: return@any false
-            when (it.optString("type")) {
-                "switch" -> payload.optLong("at") > startedAt
-                "merge" -> payload.optString("changeSyncId") == changeId
-                else -> false
-            }
+    /**
+     * Whether the parked messages end the block that [changeId] opened at
+     * [startedAt]. A switch they also merge away does not. Leaves the queue as
+     * it is.
+     */
+    fun endsBlock(file: File, changeId: String, startedAt: Long): Boolean {
+        val parked = synchronized(lock) { read(file) }
+        val merged = parked.payloadsOf("merge").map { it.optString("changeSyncId") }.toSet()
+        return changeId in merged || parked.payloadsOf("switch").any {
+            it.optLong("at") > startedAt && it.optString("changeSyncId") !in merged
         }
+    }
+
+    private fun List<JSONObject>.payloadsOf(type: String): List<JSONObject> =
+        filter { it.optString("type") == type }.mapNotNull { it.optJSONObject("payload") }
 
     private fun read(file: File): List<JSONObject> {
         if (!file.exists()) return emptyList()

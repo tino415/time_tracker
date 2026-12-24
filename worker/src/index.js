@@ -182,7 +182,7 @@ async function handleSync(request, env, account) {
        ON CONFLICT(account_id, sync_id) DO UPDATE SET
          changed_at = excluded.changed_at,
          comment = excluded.comment,
-         planned_end = excluded.planned_end,
+         planned_end = CASE WHEN ? THEN excluded.planned_end ELSE changes.planned_end END,
          version = excluded.version,
          deleted_at = excluded.deleted_at,
          activity_ids = excluded.activity_ids,
@@ -198,6 +198,7 @@ async function handleSync(request, env, account) {
         dto.deletedAt ?? null,
         JSON.stringify(Array.isArray(dto.activityIds) ? dto.activityIds : []),
         seq++,
+        'plannedEnd' in dto ? 1 : 0,
       )
       .run();
   }

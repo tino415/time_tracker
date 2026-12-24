@@ -154,6 +154,30 @@ class PlanAlarmCallHandlerTest {
     }
 
     @Test
+    fun `a second request while the dialog is up waits for the same answer`() {
+        allowNotifications(false)
+        val first = call("requestAccess")
+
+        val second = call("requestAccess")
+        assertNull(second.successValue)
+        assertTrue(settingsOpened().isEmpty())
+
+        allowNotifications(true)
+        handler.onRequestPermissionsResult(PlanAlarmCallHandler.PERMISSION_REQUEST)
+        assertEquals("granted", first.awaitAnswer().successValue)
+        assertEquals("granted", second.awaitAnswer().successValue)
+    }
+
+    @Test
+    fun `a device without the settings screen still gets an answer`() {
+        shadowOf(application).checkActivities(true)
+        allowNotifications(true)
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+
+        assertEquals("refused", call("requestAccess").successValue)
+    }
+
+    @Test
     fun `with notifications allowed the request opens the exact alarm setting`() {
         allowNotifications(true)
         ShadowAlarmManager.setCanScheduleExactAlarms(false)

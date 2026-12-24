@@ -17,6 +17,7 @@ import 'screens/timeline_screen.dart';
 import 'widgets/assign_activity.dart';
 import 'widgets/block_actions.dart';
 import 'widgets/block_comment.dart';
+import 'widgets/block_plan.dart';
 import 'widgets/command_picker.dart';
 import 'widgets/neo.dart';
 import 'widgets/sync_setup.dart';
@@ -81,6 +82,7 @@ enum ShortcutAction {
   editActivity,
   editNote,
   editBlock,
+  planBlock,
 }
 
 /// One binding, carrying everything the help overlay needs — so adding a
@@ -197,6 +199,13 @@ const shortcutBindings = <ShortcutBinding>[
     label: 'e b',
     what: 'Edit the running block',
     action: ShortcutAction.editBlock,
+  ),
+  ShortcutBinding(
+    key: PhysicalKeyboardKey.keyP,
+    prefix: editPrefix,
+    label: 'e p',
+    what: 'Plan the running block',
+    action: ShortcutAction.planBlock,
   ),
   ShortcutBinding(
     key: PhysicalKeyboardKey.keyS,
@@ -357,6 +366,11 @@ const shortcutCommands = <ShortcutCommand>[
     action: ShortcutAction.editBlock,
     label: 'Edit the running block',
     keywords: 'block menu tag split retime merge',
+  ),
+  ShortcutCommand(
+    action: ShortcutAction.planBlock,
+    label: 'Plan the running block',
+    keywords: 'alarm timer minutes until end notify',
   ),
   ShortcutCommand(
     action: ShortcutAction.syncNow,
@@ -653,7 +667,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
       case ShortcutAction.showHelp:
         showShortcutsHelp(context, ref);
 
-      // All three edit the block the clock is running against, so all are silent
+      // These all edit the block the clock is running against, so are silent
       // on an empty timeline rather than opening a sheet over nothing.
       case ShortcutAction.editActivity:
         {
@@ -672,6 +686,12 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
           final block = ref.read(currentBlockProvider);
           if (block == null) return;
           showBlockActions(context, ref, block, canMerge: ref.read(blocksProvider).length > 1);
+        }
+      case ShortcutAction.planBlock:
+        {
+          final block = ref.read(currentBlockProvider);
+          if (block == null) return;
+          editBlockPlan(context, ref, block);
         }
 
       // One action for both screens: the binding table says which unit, and the

@@ -177,7 +177,7 @@ try {
     await sync({
       cursor: null,
       changes: [
-        { syncId: 'c1', changedAt: start, version: 1, activityIds: ['a'], comment: 'first' },
+        { syncId: 'c1', changedAt: start, version: 1, activityIds: ['a'], comment: 'first', plannedEnd: start + 1500000 },
         { syncId: 'c2', changedAt: start + 3600000, version: 1, activityIds: ['a'] },
       ],
     })
@@ -187,6 +187,9 @@ try {
   check('the activity set survives the round trip', JSON.stringify(c1?.activityIds) === '["a"]', JSON.stringify(c1?.activityIds));
   check('millisecond precision survives', c1?.changedAt === start, String(c1?.changedAt));
   check('the comment survives', c1?.comment === 'first', c1?.comment);
+  check('the planned end survives', c1?.plannedEnd === start + 1500000, String(c1?.plannedEnd));
+  const c2 = (body.changes ?? []).find((c) => c.syncId === 'c2');
+  check('a change without a plan has none', c2?.plannedEnd === null, String(c2?.plannedEnd));
 
   // --- tombstones ----------------------------------------------------------
   body = await (await sync({ cursor: null, activities: [activity('gone', 'Gone', 2, { deletedAt: start })] })).json();

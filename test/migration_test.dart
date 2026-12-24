@@ -9,9 +9,11 @@
 //   v3 -> v4  the wear_outbox table, holding relay messages the peer was not
 //             there to receive.
 //   v4 -> v5  activities.aliases, the extra words an activity is searched by.
+//   v5 -> v6  activity_changes.planned_end, when a block should be done.
 
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -66,6 +68,18 @@ File _writeV1(Directory dir, DateTime at) {
   v1.execute('PRAGMA user_version = 1');
   v1.close();
   return file;
+}
+
+/// Lets drift bring [file] up to date, then takes away what v6 added.
+Future<void> _upgradeToV5(File file) async {
+  final latest = AppDatabase.forTesting(NativeDatabase(file));
+  await latest.select(latest.activityChanges).get();
+  await latest.close();
+
+  final v5 = sqlite3.open(file.path);
+  v5.execute('ALTER TABLE activity_changes DROP COLUMN planned_end');
+  v5.execute('PRAGMA user_version = 5');
+  v5.close();
 }
 
 void main() {
@@ -135,5 +149,24 @@ void main() {
     addTearDown(db.close);
 
     expect((await db.select(db.activities).getSingle()).aliases, isEmpty);
+  });
+
+  test('v5 -> v6 gives existing blocks no plan, and room for one', () async {
+    final at = DateTime(2026, 1, 5, 9);
+    final file = _writeV1(dir, at);
+    await _upgradeToV5(file);
+
+    final db = AppDatabase.forTesting(NativeDatabase(file));
+    addTearDown(db.close);
+
+    final block = await db.select(db.activityChanges).getSingle();
+    expect(block.changedAt, at);
+    expect(block.plannedEnd, isNull);
+
+    final plannedEnd = DateTime(2026, 1, 5, 9, 25);
+    await db
+        .update(db.activityChanges)
+        .write(ActivityChangesCompanion(plannedEnd: Value(plannedEnd)));
+    expect((await db.select(db.activityChanges).getSingle()).plannedEnd, plannedEnd);
   });
 }

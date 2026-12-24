@@ -61,6 +61,7 @@ Future<AppDatabase> bootApp(
   Size? viewport,
   double keyboard = 0,
   Future<void> Function(AppDatabase db)? seed,
+  List<Override> overrides = const [],
 }) async {
   if (viewport != null) {
     tester.view.physicalSize = viewport;
@@ -80,7 +81,10 @@ Future<AppDatabase> bootApp(
   addTearDown(db.close);
   if (seed != null) await seed(db);
   await tester.pumpWidget(
-    ProviderScope(overrides: [databaseProvider.overrideWithValue(db)], child: const PhoneApp()),
+    ProviderScope(
+      overrides: [databaseProvider.overrideWithValue(db), ...overrides],
+      child: const PhoneApp(),
+    ),
   );
   await settle(tester); // route transition + first stream emissions
   return db;

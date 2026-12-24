@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'data/auto_sync.dart';
+import 'data/plan_alert_service.dart';
 import 'data/pointer_probe.dart';
 import 'data/pointer_signal.dart';
 import 'data/wear_sync.dart';
@@ -92,13 +93,22 @@ class _TimeTrackerRootState extends ConsumerState<TimeTrackerRoot> with WidgetsB
     // subscription is also what keeps the provider alive to be recomputed when
     // the token does land; start() is idempotent, so a rebuild costs nothing.
     ref.listenManual(autoSyncProvider, (_, service) => service?.start(), fireImmediately: true);
+
+    if (!widget.isWatch) {
+      ref.listenManual(planAlertServiceProvider, (_, _) {}, fireImmediately: true);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Coming back to the foreground is the moment the other device is most
     // likely to have moved on.
-    if (state == AppLifecycleState.resumed) ref.read(autoSyncProvider)?.onResumed();
+    if (state != AppLifecycleState.resumed) return;
+    ref.read(autoSyncProvider)?.onResumed();
+    if (!widget.isWatch) {
+      ref.read(planAlertServiceProvider).onResumed();
+      unawaited(ref.read(planAlertAccessProvider.notifier).refresh());
+    }
   }
 
   @override

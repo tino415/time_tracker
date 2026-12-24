@@ -1,6 +1,5 @@
 package com.otin.time_tracker
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -49,7 +48,7 @@ class CurrentActivityWidgetProvider : AppWidgetProvider() {
 
     private fun buildViews(context: Context, cached: JSONObject?): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.current_activity_widget)
-        views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
+        views.setOnClickPendingIntent(R.id.widget_root, MainActivity.openAppPendingIntent(context))
 
         val current = cached?.optJSONObject("current")
         val activity = current?.optJSONObject("activity")
@@ -85,12 +84,4 @@ class CurrentActivityWidgetProvider : AppWidgetProvider() {
 
         return views
     }
-
-    private fun openAppPendingIntent(context: Context): PendingIntent =
-        PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 }

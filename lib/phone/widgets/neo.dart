@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/tokens.dart';
@@ -310,7 +311,7 @@ class _SecondTickerState extends State<SecondTicker> {
   // timers do not fire at all while the app is suspended, so the first frame
   // after a resume would paint whenever the app went away.
   @override
-  Widget build(BuildContext context) => widget.builder(context, DateTime.now());
+  Widget build(BuildContext context) => widget.builder(context, clock.now());
 }
 
 /// A small square colour swatch with the neobrutalist 2px border.

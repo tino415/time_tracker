@@ -78,6 +78,17 @@ object WearQueue {
         }
     }
 
+    /** Whether a parked message ends the block that [changeId] opened at [startedAt]. Leaves the queue as it is. */
+    fun endsBlock(file: File, changeId: String, startedAt: Long): Boolean =
+        synchronized(lock) { read(file) }.any {
+            val payload = it.optJSONObject("payload") ?: return@any false
+            when (it.optString("type")) {
+                "switch" -> payload.optLong("at") > startedAt
+                "merge" -> payload.optString("changeSyncId") == changeId
+                else -> false
+            }
+        }
+
     private fun read(file: File): List<JSONObject> {
         if (!file.exists()) return emptyList()
         return file.readLines()

@@ -128,15 +128,17 @@ served to everyone who loads the page.
 ```
 lib/
   data/        Drift schema, repositories, TrackerController, storage probe,
-               sync (service, store, account, transport, auto) and the Wear bridge
+               sync (service, store, account, transport, auto), the Wear bridge and
+               the alert of a planned block
   domain/      Pure logic: block derivation, reporting, calendar geometry, CSV,
                task paste, and the sync and Wear protocols
   phone/       The phone/web shell: screens + neobrutalist widget kit
   watch/       Wear OS shell
   theme/       NeoTokens design tokens
 android/       Kotlin: the native half of the Wear bridge, the queue and cache
-               that answer while no Flutter engine runs, the home-screen widget
-               and the watch-face complication; JVM tests in app/src/test
+               that answer while no Flutter engine runs, the home-screen widget,
+               the watch-face complication and the alarm of a planned block; JVM
+               tests in app/src/test
 worker/        The sync backend: Cloudflare Worker, D1 schema, its own README
 test/          Dart unit + widget tests; support/ holds the shared flow harness
 integration_test/  On-device end-to-end

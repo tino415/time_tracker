@@ -193,7 +193,10 @@ void main() {
     expect(inScreen(NowScreen, find.text('▸ WHAT IS THIS?')), findsOneWidget);
     // The full menu is still one tap away, so tag/untag/retime are reachable
     // for a block that has not been named yet.
-    expect(inScreen(NowScreen, find.text('⋯')), findsOneWidget);
+    // The plan row below has a ⋯ of its own, hence the first.
+    await tester.tap(inScreen(NowScreen, find.text('⋯')).first);
+    await settle(tester);
+    expect(find.text('EDIT START TIME'), findsOneWidget);
 
     await disposeApp(tester);
   });

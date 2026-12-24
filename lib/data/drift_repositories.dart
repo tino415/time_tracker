@@ -739,6 +739,10 @@ class DriftChangeRepository implements ChangeRepository {
   }
 
   @override
+  Future<void> setPlannedEnd(String changeId, DateTime? plannedEnd) =>
+      _bump(changeId, ActivityChangesCompanion(plannedEnd: Value(plannedEnd)));
+
+  @override
   Future<void> setComment(String changeId, String? comment) =>
       _bump(changeId, ActivityChangesCompanion(comment: Value(comment)));
 

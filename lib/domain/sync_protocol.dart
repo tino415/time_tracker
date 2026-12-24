@@ -134,6 +134,7 @@ class ChangeDto {
     required this.changedAt,
     required this.version,
     this.comment,
+    this.plannedEnd,
     this.deletedAt,
     this.activityIds = const [],
   });
@@ -141,6 +142,7 @@ class ChangeDto {
   final String syncId;
   final DateTime changedAt;
   final String? comment;
+  final DateTime? plannedEnd;
   final int version;
   final DateTime? deletedAt;
   final List<String> activityIds;
@@ -149,6 +151,7 @@ class ChangeDto {
     'syncId': syncId,
     'changedAt': changedAt.millisecondsSinceEpoch,
     'comment': comment,
+    'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
     'version': version,
     'deletedAt': deletedAt?.millisecondsSinceEpoch,
     'activityIds': activityIds,
@@ -166,6 +169,7 @@ class ChangeDto {
       syncId: syncId,
       changedAt: DateTime.fromMillisecondsSinceEpoch(changedAt),
       comment: raw['comment'] is String ? raw['comment'] as String : null,
+      plannedEnd: _millis(raw['plannedEnd']),
       version: version,
       deletedAt: _millis(raw['deletedAt']),
       activityIds: [

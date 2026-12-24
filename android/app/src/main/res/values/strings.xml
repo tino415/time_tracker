@@ -7,4 +7,5 @@
     <string name="widget_nothing_tracked">Nothing tracked</string>
     <string name="complication_label">Current activity</string>
     <string name="tile_label">Current activity</string>
+    <string name="plan_alarm_channel">Planned time is up</string>
 </resources>

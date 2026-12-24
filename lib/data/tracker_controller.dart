@@ -171,6 +171,10 @@ class TrackerController {
     await _activities.touchUsed(activityId, DateTime.now());
   }
 
+  /// Plan the block to run until [until], or drop its plan when null.
+  Future<void> planBlockUntil(String changeId, DateTime? until) =>
+      _changes.setPlannedEnd(changeId, until);
+
   /// Create a work task (a leaf under [parentId]) from a pasted "CU-1234 Title",
   /// inheriting the parent's colour unless [color] is given, then switch to it.
   /// Returns the new activity.

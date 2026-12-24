@@ -106,6 +106,9 @@ class ActivityChanges extends Table {
   /// The boundary instant, epoch millis (see [EpochMillisConverter]).
   IntColumn get changedAt => integer().map(const EpochMillisConverter())();
   TextColumn get comment => text().nullable()();
+
+  /// The instant the block is planned to run until, or null without a plan.
+  IntColumn get plannedEnd => integer().map(const EpochMillisConverter()).nullable()();
   IntColumn get version => integer().withDefault(const Constant(1))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
 
@@ -162,7 +165,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -189,6 +192,9 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 5) {
         await m.addColumn(activities, activities.aliases);
+      }
+      if (from < 6) {
+        await m.addColumn(activityChanges, activityChanges.plannedEnd);
       }
     },
     beforeOpen: (details) async {

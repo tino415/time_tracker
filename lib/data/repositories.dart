@@ -216,6 +216,8 @@ abstract class ChangeRepository {
 
   Future<void> setComment(String changeId, String? comment);
 
+  Future<void> setPlannedEnd(String changeId, DateTime? plannedEnd);
+
   /// Resize: move a boundary. Because boundaries are shared, this retimes the
   /// end of the previous block and the start of the next at once.
   Future<void> setChangedAt(String changeId, DateTime at);

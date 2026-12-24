@@ -529,6 +529,24 @@ void main() {
     await disposeApp(tester);
   });
 
+  testWidgets('e p opens the plan sheet on the running block', (tester) async {
+    await bootApp(tester, viewport: _desktop, seed: _seed);
+
+    await _edit(tester, PhysicalKeyboardKey.keyP, LogicalKeyboardKey.keyP);
+    expect(find.text('PLAN UNTIL'), findsOneWidget);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('e p on an empty timeline opens nothing', (tester) async {
+    await bootApp(tester, viewport: _desktop);
+
+    await _edit(tester, PhysicalKeyboardKey.keyP, LogicalKeyboardKey.keyP);
+    expect(find.text('PLAN UNTIL'), findsNothing);
+
+    await disposeApp(tester);
+  });
+
   testWidgets('e alone is inert, and visible while it waits', (tester) async {
     // The same contract `g` has, asserted separately rather than assumed: a
     // second prefix is where machinery written for one shows that it was.

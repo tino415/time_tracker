@@ -140,6 +140,7 @@ void main() {
         syncId: 'c1',
         changedAt: DateTime.fromMillisecondsSinceEpoch(1770000000123),
         comment: 'standup, ran long',
+        plannedEnd: DateTime.fromMillisecondsSinceEpoch(1770001500123),
         version: 3,
         activityIds: const ['a', 'b'],
       );
@@ -150,6 +151,8 @@ void main() {
       // Millisecond precision is the boundary's identity on the timeline.
       expect(decoded.changedAt.millisecondsSinceEpoch, 1770000000123);
       expect(decoded.comment, 'standup, ran long');
+      expect(decoded.plannedEnd, DateTime.fromMillisecondsSinceEpoch(1770001500123));
+      expect(decoded.namesPlan, isTrue);
       expect(decoded.activityIds, ['a', 'b']);
     });
 

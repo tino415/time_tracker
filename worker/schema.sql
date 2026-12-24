@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS changes (
   sync_id      TEXT NOT NULL,
   changed_at   INTEGER NOT NULL,
   comment      TEXT,
+  planned_end  INTEGER,
   version      INTEGER NOT NULL,
   deleted_at   INTEGER,
   -- The activity set travels inside its change and has no identity of its own,

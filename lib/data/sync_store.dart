@@ -12,8 +12,12 @@ import 'database.dart';
 /// look like a local edit, or two devices would ratchet each other's versions
 /// upward forever.
 class SyncStore {
-  SyncStore(this._db);
+  SyncStore(this._db, {this.pushesPlans = true});
   final AppDatabase _db;
+
+  /// False on the watch. The relay gives it the phone's version of a block
+  /// without the block's plan, so what it holds there may be out of date.
+  final bool pushesPlans;
 
   static const _cursorKey = 'cursor';
   static const _backendKey = 'backend';
@@ -187,6 +191,8 @@ class SyncStore {
           syncId: r.syncId,
           changedAt: r.changedAt,
           comment: r.comment,
+          plannedEnd: r.plannedEnd,
+          namesPlan: pushesPlans,
           version: r.version,
           deletedAt: r.deletedAt,
           activityIds: await _activityIdsFor(r.syncId),
@@ -308,6 +314,7 @@ class SyncStore {
               syncId: dto.syncId,
               changedAt: dto.changedAt,
               comment: Value(dto.comment),
+              plannedEnd: dto.namesPlan ? Value(dto.plannedEnd) : const Value.absent(),
               version: Value(dto.version),
               deletedAt: Value(dto.deletedAt),
               dirty: const Value(false),

@@ -16,6 +16,7 @@ import '../widgets/activity_editor.dart';
 import '../widgets/assign_activity.dart';
 import '../widgets/block_actions.dart';
 import '../widgets/block_comment.dart';
+import '../widgets/block_plan.dart';
 import '../widgets/block_start.dart';
 import '../widgets/neo.dart';
 import '../widgets/switch_undo.dart';
@@ -582,6 +583,8 @@ class _HeroCard extends ConsumerWidget {
                     ],
                   ),
                 ),
+                const SizedBox(height: 10),
+                PlanRow(block: b, now: now, fill: fill, onFill: onFill),
               ],
             ),
           ),

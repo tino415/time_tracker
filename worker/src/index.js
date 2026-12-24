@@ -177,11 +177,12 @@ async function handleSync(request, env, account) {
     }
     await env.DB.prepare(
       `INSERT INTO changes
-         (account_id, sync_id, changed_at, comment, version, deleted_at, activity_ids, seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         (account_id, sync_id, changed_at, comment, planned_end, version, deleted_at, activity_ids, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(account_id, sync_id) DO UPDATE SET
          changed_at = excluded.changed_at,
          comment = excluded.comment,
+         planned_end = CASE WHEN ? THEN excluded.planned_end ELSE changes.planned_end END,
          version = excluded.version,
          deleted_at = excluded.deleted_at,
          activity_ids = excluded.activity_ids,
@@ -192,10 +193,12 @@ async function handleSync(request, env, account) {
         dto.syncId,
         dto.changedAt,
         dto.comment ?? null,
+        Number.isInteger(dto.plannedEnd) ? dto.plannedEnd : null,
         dto.version,
         dto.deletedAt ?? null,
         JSON.stringify(Array.isArray(dto.activityIds) ? dto.activityIds : []),
         seq++,
+        'plannedEnd' in dto ? 1 : 0,
       )
       .run();
   }
@@ -305,6 +308,7 @@ function changeToDto(row) {
     syncId: row.sync_id,
     changedAt: row.changed_at,
     comment: row.comment,
+    plannedEnd: row.planned_end,
     version: row.version,
     deletedAt: row.deleted_at,
     activityIds,

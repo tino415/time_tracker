@@ -239,7 +239,7 @@ worker-smoke port="4245": web
 
 # Apply the schema to a local D1. Safe to re-run — the schema is all
 # CREATE TABLE IF NOT EXISTS — and needed once before `worker-dev` will answer.
-[doc('Create or update the local sync database — run once before `worker-dev`; safe to re-run')]
+[doc('Create the local sync database — run once before `worker-dev`; safe to re-run, but it adds no columns to tables that exist: after a new file in worker/migrations, delete worker/.wrangler/dev-state first')]
 worker-db:
     npx wrangler d1 execute track-sync --local \
         --config worker/wrangler.toml \
@@ -266,7 +266,7 @@ worker-dev port="4243":
 #
 # First-time setup (account, D1, secret) is in worker/README.md; this recipe
 # assumes it is done.
-[doc('Deploy the worker and the PWA to Cloudflare — rebuilds `web` first, so it ships this working tree, SYNC_URL and all')]
+[doc('Deploy the worker and the PWA to Cloudflare — rebuilds `web` first, so it ships this working tree, SYNC_URL and all; first run each worker/migrations/*.sql the live D1 has not had, as one `npx wrangler d1 execute track-sync --remote --config worker/wrangler.toml --command "<SQL>"`, or every sync fails')]
 worker-deploy: web
     npx wrangler deploy --config worker/wrangler.toml
 

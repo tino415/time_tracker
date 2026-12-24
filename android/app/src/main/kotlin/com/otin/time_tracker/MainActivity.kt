@@ -1,5 +1,8 @@
 package com.otin.time_tracker
 
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +16,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var wearBridge: WearBridge? = null
     private var windowChannel: MethodChannel? = null
+    private var planAlarmChannel: MethodChannel? = null
+    private var planAlarmHandler: PlanAlarmCallHandler? = null
     private var viewTopInWindow = 0.0
 
     private val flutterView: View?
@@ -48,6 +53,12 @@ class MainActivity : FlutterActivity() {
             )
         }
 
+        val planAlarm = PlanAlarmCallHandler(this).also { planAlarmHandler = it }
+        planAlarmChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "time_tracker/plan_alarm",
+        ).also { it.setMethodCallHandler(planAlarm) }
+
         // Attached on both form factors: one APK, and the protocol is symmetric
         // enough that the phone side is just a different set of message types.
         wearBridge = WearBridge(this, flutterEngine.dartExecutor.binaryMessenger).also { it.attach() }
@@ -81,7 +92,20 @@ class MainActivity : FlutterActivity() {
         wearBridge = null
         windowChannel?.setMethodCallHandler(null)
         windowChannel = null
+        planAlarmHandler?.detach()
+        planAlarmHandler = null
+        planAlarmChannel?.setMethodCallHandler(null)
+        planAlarmChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        planAlarmHandler?.onRequestPermissionsResult(requestCode)
     }
 
     private fun focusWhenPressed(view: View, event: MotionEvent) {
@@ -102,4 +126,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun View.locationInWindow(): IntArray = IntArray(2).also(::getLocationInWindow)
+
+    companion object {
+        fun openAppPendingIntent(context: Context): PendingIntent =
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+    }
 }

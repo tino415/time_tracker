@@ -772,6 +772,26 @@ void main() {
       service.dispose();
     });
 
+    test('a relayed correction leaves the plan of the block in place', () async {
+      final work = await activities.createActivity(name: 'Deep work', color: '#4F8FEE');
+      final block = await changes.switchTo(work.syncId, at: DateTime(2026, 1, 5, 14));
+      final plannedEnd = DateTime(2026, 1, 5, 14, 25);
+      await changes.setPlannedEnd(block.syncId, plannedEnd);
+      final planned = (await changes.changeById(block.syncId))!;
+
+      final corrected = DateTime(2026, 1, 5, 13, 50);
+      final adopted = await changes.applyRelayedRetime(
+        changeSyncId: block.syncId,
+        at: corrected,
+        version: planned.version + 1,
+      );
+
+      expect(adopted, isTrue);
+      final row = (await changes.changeById(block.syncId))!;
+      expect(row.changedAt, corrected);
+      expect(row.plannedEnd, plannedEnd);
+    });
+
     test('re-applying the same snapshot does not open a second boundary', () async {
       final service = serviceFor(isWatch: true);
       await service.start();

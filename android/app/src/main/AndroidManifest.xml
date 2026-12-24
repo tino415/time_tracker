@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- A watch has no camera, and the app must still install there. -->
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- The alert when a planned block runs out. Both are asked for at the first
+         plan and refusable: the card then says there is no alert. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
 
     <application
         android:label="time_tracker"
@@ -74,6 +78,12 @@
                 <action android:name="com.otin.time_tracker.CURRENT_CHANGED"/>
             </intent-filter>
         </receiver>
+
+        <!-- Fires when the running block's planned time is up. Reached only by
+             PlanAlarm's explicit PendingIntent. -->
+        <receiver
+            android:name=".PlanAlarmReceiver"
+            android:exported="false"/>
 
         <!-- Wear OS watch-face complication showing the same thing the widget
              shows on a phone. UPDATE_PERIOD_SECONDS is 0: refreshes are pushed

@@ -134,6 +134,8 @@ class ChangeDto {
     required this.changedAt,
     required this.version,
     this.comment,
+    this.plannedEnd,
+    this.namesPlan = true,
     this.deletedAt,
     this.activityIds = const [],
   });
@@ -141,6 +143,12 @@ class ChangeDto {
   final String syncId;
   final DateTime changedAt;
   final String? comment;
+  final DateTime? plannedEnd;
+
+  /// False when the sender does not know the block's plan, which is not the same
+  /// as the block having none: the receiver then keeps the plan it holds.
+  final bool namesPlan;
+
   final int version;
   final DateTime? deletedAt;
   final List<String> activityIds;
@@ -149,6 +157,7 @@ class ChangeDto {
     'syncId': syncId,
     'changedAt': changedAt.millisecondsSinceEpoch,
     'comment': comment,
+    if (namesPlan) 'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
     'version': version,
     'deletedAt': deletedAt?.millisecondsSinceEpoch,
     'activityIds': activityIds,
@@ -166,6 +175,8 @@ class ChangeDto {
       syncId: syncId,
       changedAt: DateTime.fromMillisecondsSinceEpoch(changedAt),
       comment: raw['comment'] is String ? raw['comment'] as String : null,
+      plannedEnd: _millis(raw['plannedEnd']),
+      namesPlan: raw.containsKey('plannedEnd'),
       version: version,
       deletedAt: _millis(raw['deletedAt']),
       activityIds: [

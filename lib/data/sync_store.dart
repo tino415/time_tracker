@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../domain/sync_protocol.dart';
@@ -16,7 +18,8 @@ class SyncStore {
   final AppDatabase _db;
 
   /// False on the watch. The relay gives it the phone's version of a block
-  /// without the block's plan, so what it holds there may be out of date.
+  /// without the block's plan, so what it holds there may be out of date. The
+  /// exception is a block it planned itself, see [namePlanOf].
   final bool pushesPlans;
 
   static const _cursorKey = 'cursor';
@@ -24,6 +27,8 @@ class SyncStore {
   static const _tokenKey = 'token';
   static const _tokenVersionKey = 'token_version';
   static const _peerAcceptsMergeKey = 'peer_accepts_merge';
+  static const _peerAcceptsPauseKey = 'peer_accepts_pause';
+  static const _plansOnlyHereKey = 'plans_only_here';
 
   /// The sync token, or null when this device has not joined an account.
   ///
@@ -149,18 +154,52 @@ class SyncStore {
   }
 
   /// Watch side: whether the phone's last snapshot said it adopts a merge.
-  Stream<bool> watchPeerAcceptsMerge() {
-    return (_db.select(_db.syncMeta)..where((t) => t.key.equals(_peerAcceptsMergeKey)))
+  Stream<bool> watchPeerAcceptsMerge() => _watchFlag(_peerAcceptsMergeKey);
+
+  Future<void> setPeerAcceptsMerge(bool accepts) => _setFlag(_peerAcceptsMergeKey, accepts);
+
+  /// Watch side: whether the phone's last snapshot said it knows a pause.
+  Stream<bool> watchPeerAcceptsPause() => _watchFlag(_peerAcceptsPauseKey);
+
+  Future<void> setPeerAcceptsPause(bool accepts) => _setFlag(_peerAcceptsPauseKey, accepts);
+
+  Stream<bool> _watchFlag(String key) {
+    return (_db.select(_db.syncMeta)..where((t) => t.key.equals(key)))
         .watchSingleOrNull()
         .map((row) => row?.value == 'true')
         .distinct();
   }
 
-  Future<void> setPeerAcceptsMerge(bool accepts) async {
+  Future<void> _setFlag(String key, bool value) async {
+    await _db
+        .into(_db.syncMeta)
+        .insertOnConflictUpdate(SyncMetaCompanion.insert(key: key, value: '$value'));
+  }
+
+  /// Push the plan of [changeId] even where [pushesPlans] is false: this device
+  /// made it and nobody else has it yet.
+  Future<void> namePlanOf(String changeId) =>
+      _db.transaction(() async => _writePlansOnlyHere({...await _plansOnlyHere(), changeId}));
+
+  /// The server or the peer has [changeIds] now, plan included.
+  Future<void> leavePlansToOthers(Iterable<String> changeIds) => _db.transaction(() async {
+    final here = await _plansOnlyHere();
+    final left = here.difference(changeIds.toSet());
+    if (left.length < here.length) await _writePlansOnlyHere(left);
+  });
+
+  Future<Set<String>> _plansOnlyHere() async {
+    final row = await (_db.select(
+      _db.syncMeta,
+    )..where((t) => t.key.equals(_plansOnlyHereKey))).getSingleOrNull();
+    return row == null ? {} : {...(jsonDecode(row.value) as List).cast<String>()};
+  }
+
+  Future<void> _writePlansOnlyHere(Set<String> changeIds) async {
     await _db
         .into(_db.syncMeta)
         .insertOnConflictUpdate(
-          SyncMetaCompanion.insert(key: _peerAcceptsMergeKey, value: '$accepts'),
+          SyncMetaCompanion.insert(key: _plansOnlyHereKey, value: jsonEncode([...changeIds])),
         );
   }
 
@@ -185,6 +224,7 @@ class SyncStore {
 
   Future<List<ChangeDto>> pendingChanges() async {
     final rows = await (_db.select(_db.activityChanges)..where((t) => t.dirty.equals(true))).get();
+    final plansOnlyHere = await _plansOnlyHere();
     return [
       for (final r in rows)
         ChangeDto(
@@ -192,7 +232,8 @@ class SyncStore {
           changedAt: r.changedAt,
           comment: r.comment,
           plannedEnd: r.plannedEnd,
-          namesPlan: pushesPlans,
+          namesPlan: pushesPlans || plansOnlyHere.contains(r.syncId),
+          paused: r.paused,
           version: r.version,
           deletedAt: r.deletedAt,
           activityIds: await _activityIdsFor(r.syncId),
@@ -219,6 +260,7 @@ class SyncStore {
               ..where((t) => t.syncId.equals(entry.key) & t.version.equals(entry.value)))
             .write(const ActivityChangesCompanion(dirty: Value(false)));
       }
+      await leavePlansToOthers(changeVersions.keys);
     });
   }
 
@@ -315,6 +357,7 @@ class SyncStore {
               changedAt: dto.changedAt,
               comment: Value(dto.comment),
               plannedEnd: dto.namesPlan ? Value(dto.plannedEnd) : const Value.absent(),
+              paused: dto.paused == null ? const Value.absent() : Value(dto.paused),
               version: Value(dto.version),
               deletedAt: Value(dto.deletedAt),
               dirty: const Value(false),

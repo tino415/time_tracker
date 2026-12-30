@@ -37,7 +37,7 @@ const _wide = Size(1280, 900);
 
 /// On the Now screen and always present once anything is tracked — a fixed point
 /// to measure the navigation against.
-const _startNow = '▶ START NOW · NAME IT LATER';
+const _startNow = '▶ START NOW';
 
 Future<void> _seed(AppDatabase db) async {
   final activities = DriftActivityRepository(db);

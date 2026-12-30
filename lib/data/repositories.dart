@@ -66,6 +66,31 @@ abstract class ActivityRepository {
 
 typedef CurrentChange = ({ActivityChange change, List<String> activityIds});
 
+/// A marked change with the one that closed its block.
+typedef PausedChange = ({
+  ActivityChange change,
+  List<String> activityIds,
+  ActivityChange closedBy,
+  List<String> closedByActivityIds,
+});
+
+/// The paused block a new one brings back, and what the new one takes from it.
+class BroughtBack {
+  const BroughtBack({required this.changeId, this.comment, this.plannedEnd});
+
+  final String changeId;
+  final String? comment;
+  final DateTime? plannedEnd;
+}
+
+/// What a peer says about a block's plan. A null [end] is a block with no plan,
+/// unlike a missing [PeerPlan], which is a peer that did not say.
+class PeerPlan {
+  const PeerPlan(this.end);
+
+  final DateTime? end;
+}
+
 /// The timeline: change events and their activity sets.
 abstract class ChangeRepository {
   /// Live non-tombstoned changes, newest first.
@@ -89,7 +114,25 @@ abstract class ChangeRepository {
 
   /// Switch (the normal live action): a new change at [at] (default now)
   /// replacing the whole active set with `{activityId}`.
-  Future<ActivityChange> switchTo(String activityId, {DateTime? at});
+  ///
+  /// [pauses] marks the block this one closes, and [bringsBack] takes the mark
+  /// off the block it names. Either is one write with the switch, so a device
+  /// that dies in between never keeps half of it.
+  Future<ActivityChange> switchTo(
+    String activityId, {
+    DateTime? at,
+    bool pauses = false,
+    BroughtBack? bringsBack,
+  });
+
+  /// The marked blocks that are closed, newest first.
+  Future<List<PausedChange>> loadPausedBlocks();
+
+  Future<void> setPaused(String changeId, bool paused);
+
+  /// Take the marks off [changeIds] because the peer no longer has them: no
+  /// version bump and nothing to push.
+  Future<void> dropPausesThePeerLacks(Iterable<String> changeIds);
 
   /// Adopt a peer's block as it is now: the open one, or one of the finished
   /// blocks before it.
@@ -105,13 +148,19 @@ abstract class ChangeRepository {
   ///
   /// [version] is the sender's, and seeds this device's copy so the two
   /// counters can be compared afterwards. Null from a peer that does not send
-  /// one, which leaves the local version alone.
-  Future<void> applyPeerBlock({
+  /// one, which leaves the local version alone. A block older than this device's
+  /// own version is refused whole: the peer answered from before that edit.
+  ///
+  /// A null [plan] or [paused] is a peer that did not say, and keeps what is
+  /// stored. Returns false when the block was refused.
+  Future<bool> applyPeerBlock({
     required String changeSyncId,
     required List<String> activityIds,
     required DateTime at,
     required int? version,
     required String? comment,
+    PeerPlan? plan,
+    bool? paused,
   });
 
   /// Apply a switch relayed from a peer, under an id the peer minted, opening
@@ -121,24 +170,35 @@ abstract class ChangeRepository {
   /// nothing. That is what makes the Wear relay safe to deliver twice — once
   /// live and once replayed from the listener service's queue after a restart.
   /// Returns true when a boundary was actually opened.
+  ///
+  /// [pauses] marks whichever block the boundary closes on *this* device, and
+  /// [resumes] is the paused block it brings back.
   Future<bool> applyRelayedSwitch({
     required String changeSyncId,
     required String activityId,
     required DateTime at,
     String? comment,
+    bool pauses = false,
+    String? resumes,
+    DateTime? plannedEnd,
   });
 
   /// Adopt a peer's merge: the boundary it deleted, at the version it reached.
   ///
   /// The same rule as [applyRelayedRetime]: refused when this device holds a
   /// newer edit of that boundary, and refused for the earliest boundary, which
-  /// has no block before it to merge into. Returns whether it was adopted.
+  /// has no block before it to merge into. Returns whether it was adopted. Like
+  /// [deleteChange], it takes the mark off a block that runs again.
   Future<bool> applyRelayedDelete({required String changeSyncId, required int version});
 
   /// Soft-delete the live boundaries in [from]..[to] that the peer's snapshot
   /// no longer has, except [keep]. A watch-only adoption: no version bump and
   /// nothing to push back.
-  Future<void> dropChangesThePeerLacks({required DateTime from, required DateTime to, required Set<String> keep});
+  Future<void> dropChangesThePeerLacks({
+    required DateTime from,
+    required DateTime to,
+    required Set<String> keep,
+  });
 
   /// One change by its id, or null. Callers that need a row's *version* — the
   /// relay puts it on the wire — read it here rather than scanning
@@ -222,7 +282,8 @@ abstract class ChangeRepository {
   /// end of the previous block and the start of the next at once.
   Future<void> setChangedAt(String changeId, DateTime at);
 
-  /// Soft-delete a change (merges the adjacent blocks).
+  /// Soft-delete a change (merges the adjacent blocks). Deleting the running
+  /// one lets the block before it run on, so that one is no longer paused.
   Future<void> deleteChange(String id);
 
   /// The activity ids active from [changeId].

@@ -7,11 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/database.dart' show Activity;
 import '../data/manual_sync.dart';
 import '../data/newest_blocks.dart';
+import '../data/paused_blocks.dart';
 import '../data/providers.dart';
 import '../data/sync_service.dart';
 import '../data/wear_sync.dart';
 import '../build_info.dart';
 import '../domain/block.dart';
+import '../domain/paused.dart';
 import '../domain/recent_blocks.dart';
 import '../domain/reporting.dart';
 import '../domain/unsorted.dart';
@@ -51,6 +53,8 @@ class WatchApp extends StatelessWidget {
 /// room for anyway. Arming expires on its own so a stray tap does not leave the
 /// watch waiting.
 const _confirmWindow = Duration(seconds: 4);
+
+const _interruptedColor = Color(0xFFF4B740);
 
 /// What fills the shell. One at a time, and only [_WatchPane.home] survives
 /// having nothing to track.
@@ -290,6 +294,13 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
     List<Activity> bookmarked,
     String? currentId,
   ) {
+    final canPause = editable && _peerAcceptsPause;
+    final openRecent = _MenuRow(
+      key: const ValueKey('open-recent'),
+      label: 'recent',
+      height: 44,
+      onTap: () => _show(_WatchPane.recent),
+    );
     // No PageStorageKey: the clock is the first row now, so restoring an offset
     // would re-enter home with the one thing worth glancing at already scrolled
     // off. Opening at the top costs a long list its remembered position, which
@@ -302,10 +313,12 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         // cannot promise a menu that will not open.
         _NowHero(key: const ValueKey('hero'), current: current, menuHint: editable),
         const SizedBox(height: 8),
+        ..._backTile(),
         // Half tiles, so the bookmarks below keep their place on screen. Recent
         // is drawn as a menu row: it opens a pane and writes nothing.
         Row(
           children: [
+            if (canPause) ...[Expanded(child: _interruptedTile()), const SizedBox(width: 6)],
             Expanded(
               child: _ActivityTile(
                 // Keyed by identity, not label, so a test can find the tile
@@ -325,20 +338,11 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
                 },
               ),
             ),
-            if (editable) ...[
-              const SizedBox(width: 6),
-              Expanded(
-                child: _MenuRow(
-                  key: const ValueKey('open-recent'),
-                  label: 'recent',
-                  height: 44,
-                  onTap: () => _show(_WatchPane.recent),
-                ),
-              ),
-            ],
+            if (editable && !canPause) ...[const SizedBox(width: 6), Expanded(child: openRecent)],
           ],
         ),
         const SizedBox(height: 6),
+        if (canPause) ...[openRecent, const SizedBox(height: 6)],
         for (final a in bookmarked) ...[
           _ActivityTile(
             key: ValueKey('tile-${a.syncId}'),
@@ -365,6 +369,65 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
           style: mono(context, size: 8, weight: FontWeight.w700, color: neo(context).muted),
         ),
       ],
+    );
+  }
+
+  bool get _peerAcceptsPause => ref.watch(peerAcceptsPauseProvider).valueOrNull ?? false;
+
+  /// Empty until the phone app says it knows what a paused block is.
+  List<Block> get _paused =>
+      _peerAcceptsPause ? ref.watch(watchPausedBlocksProvider).valueOrNull ?? const [] : const [];
+
+  Widget _interruptedTile() {
+    return _ActivityTile(
+      key: const ValueKey('tile-interrupted'),
+      name: 'interrupted',
+      color: _interruptedColor,
+      shrinkName: true,
+      selected: false,
+      armed: _armed == 'interrupted',
+      onTap: () {
+        if (!_confirm('interrupted')) return;
+        ref.read(wearSyncProvider).requestInterrupt();
+      },
+    );
+  }
+
+  /// The newest paused block, and how many more wait under recent.
+  List<Widget> _backTile() {
+    final paused = _paused;
+    if (paused.isEmpty) return const [];
+    final more = paused.length - 1;
+    return [
+      _pausedTile(paused.first, key: 'back', verb: 'BACK TO', suffix: more > 0 ? ' · +$more' : ''),
+      const SizedBox(height: 6),
+    ];
+  }
+
+  Widget _pausedTile(
+    Block block, {
+    required String key,
+    required String verb,
+    String suffix = '',
+    VoidCallback? afterwards,
+  }) {
+    final id = '$key-${block.change.syncId}';
+    return SecondTicker(
+      period: const Duration(minutes: 1),
+      builder: (context, now) => _ActivityTile(
+        key: ValueKey(id),
+        verb: verb,
+        name: _blockName(block),
+        sub: '${pausedRowText(block, now)}$suffix',
+        color: _blockColor(block),
+        selected: false,
+        armed: _armed == id,
+        onTap: () {
+          if (!_confirm(id)) return;
+          ref.read(wearSyncProvider).requestBringBack(block);
+          afterwards?.call();
+        },
+      ),
     );
   }
 
@@ -415,12 +478,13 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
     );
   }
 
-  /// Blocks to go back to. A second tap opens a new block from now with that
+  /// Blocks to go back to, the paused ones first. A second tap opens a new block from now with that
   /// block's activity and note, and goes home, where the new block shows.
   Widget _recentBody() {
     final t = neo(context);
     final blocks = ref.watch(newestBlocksProvider);
-    final recent = recentBlocks(blocks.valueOrNull ?? const []);
+    final paused = _paused;
+    final recent = recentBlocks(blocks.valueOrNull ?? const [], paused: paused);
 
     return ListView(
       padding: _bodyPadding,
@@ -431,6 +495,15 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
           style: mono(context, size: 10, weight: FontWeight.w700, color: t.muted, spacing: 1),
         ),
         const SizedBox(height: 6),
+        for (final block in paused) ...[
+          _pausedTile(
+            block,
+            key: 'paused',
+            verb: 'PAUSED',
+            afterwards: () => _show(_WatchPane.home),
+          ),
+          const SizedBox(height: 6),
+        ],
         for (final block in recent) ...[
           _ActivityTile(
             key: ValueKey('recent-${block.change.syncId}'),
@@ -447,7 +520,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
           ),
           const SizedBox(height: 6),
         ],
-        if (blocks.hasValue && recent.isEmpty)
+        if (blocks.hasValue && recent.isEmpty && paused.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
@@ -845,22 +918,22 @@ class _MenuRow extends StatelessWidget {
     return SizedBox(
       height: height,
       child: NeoPressable(
-      shadowOffset: 3,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-      onTap: onTap,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: mono(context, size: 12, weight: FontWeight.w800),
+        shadowOffset: 3,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        onTap: onTap,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mono(context, size: 12, weight: FontWeight.w800),
+              ),
             ),
-          ),
-          Text('›', style: mono(context, size: 12, weight: FontWeight.w800)),
-        ],
-      ),
+            Text('›', style: mono(context, size: 12, weight: FontWeight.w800)),
+          ],
+        ),
       ),
     );
   }
@@ -907,7 +980,7 @@ class _ActivityTile extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        height: 44,
+        constraints: const BoxConstraints(minHeight: 44),
         decoration: BoxDecoration(
           // Armed is the loudest state on the screen on purpose: it is asking a
           // question, and an unanswered one should not be mistakable for the
@@ -918,11 +991,11 @@ class _ActivityTile extends StatelessWidget {
             width: armed || selected ? 3 : 2,
           ),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: EdgeInsets.symmetric(horizontal: shrinkName ? 4 : 8),
         child: Row(
           children: [
             Container(width: 6, height: 22, color: armed ? t.brandInk : color),
-            const SizedBox(width: 8),
+            SizedBox(width: shrinkName ? 4 : 8),
             Expanded(child: _content(context)),
             if (armed)
               Text(

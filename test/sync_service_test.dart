@@ -9,10 +9,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
+import 'package:time_tracker/data/repositories.dart';
 import 'package:time_tracker/data/sync_service.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/sync_transport.dart';
 import 'package:time_tracker/domain/sync_protocol.dart';
+import 'package:time_tracker/domain/unsorted.dart';
 
 /// An in-memory twin of worker/src/index.js: same acceptance rule, same shared
 /// `seq` order across both tables, same "echo the push back" behaviour.
@@ -69,7 +71,7 @@ class FakeServer implements SyncTransport {
         rejected.add(dto.syncId);
         continue;
       }
-      changes[dto.syncId] = dto.namesPlan ? dto : _withPlanOf(dto, stored);
+      changes[dto.syncId] = _keepingWhatIsNotNamed(dto, stored);
       _seq[dto.syncId] = _next++;
     }
 
@@ -111,11 +113,12 @@ class FakeServer implements SyncTransport {
     );
   }
 
-  ChangeDto _withPlanOf(ChangeDto dto, ChangeDto? stored) => ChangeDto(
+  ChangeDto _keepingWhatIsNotNamed(ChangeDto dto, ChangeDto? stored) => ChangeDto(
     syncId: dto.syncId,
     changedAt: dto.changedAt,
     comment: dto.comment,
-    plannedEnd: stored?.plannedEnd,
+    plannedEnd: dto.namesPlan ? dto.plannedEnd : stored?.plannedEnd,
+    paused: dto.paused ?? stored?.paused,
     version: dto.version,
     deletedAt: dto.deletedAt,
     activityIds: dto.activityIds,
@@ -227,6 +230,119 @@ void main() {
     expect(await phone.store.applyRemoteChange(ChangeDto.fromJson(echo)!), isTrue);
 
     expect((await phone.changes.changeById(block.syncId))!.plannedEnd, plannedEnd);
+  });
+
+  group('a paused block', () {
+    late Activity work;
+    late ActivityChange block;
+
+    setUp(() async {
+      work = await phone.activities.createActivity(name: 'Work', color: '#4F8FEE');
+      await phone.activities.ensureUnsorted();
+      block = await phone.changes.switchTo(work.syncId, at: DateTime(2026, 1, 5, 9));
+      await phone.changes.setPlannedEnd(block.syncId, DateTime(2026, 1, 5, 10, 5));
+      await phone.sync.syncNow();
+    });
+
+    Future<void> interrupt(Device device) =>
+        device.changes.switchTo(kUnsortedActivityId, at: DateTime(2026, 1, 5, 9, 35), pauses: true);
+
+    test('paused on the phone is brought back on the web', () async {
+      final web = Device(server);
+      addTearDown(web.close);
+      await interrupt(phone);
+      await phone.sync.syncNow();
+      await web.sync.syncNow();
+      expect((await web.changes.loadPausedBlocks()).single.change.syncId, block.syncId);
+
+      final plannedEnd = DateTime(2026, 1, 5, 10, 20);
+      final back = await web.changes.switchTo(
+        work.syncId,
+        at: DateTime(2026, 1, 5, 9, 50),
+        bringsBack: BroughtBack(changeId: block.syncId, plannedEnd: plannedEnd),
+      );
+      await web.sync.syncNow();
+      await phone.sync.syncNow();
+
+      expect(await phone.changes.loadPausedBlocks(), isEmpty);
+      final current = (await phone.changes.currentChange())!;
+      expect(current.syncId, back.syncId);
+      expect(current.plannedEnd, plannedEnd);
+    });
+
+    test('an edit from an older client, which does not know the mark, keeps it', () async {
+      await interrupt(phone);
+      await phone.sync.syncNow();
+      final stored = server.changes[block.syncId]!;
+
+      final fromOldClient = stored.toJson()
+        ..remove('paused')
+        ..['comment'] = 'chapter two'
+        ..['version'] = stored.version + 1;
+      await server.exchange(
+        SyncRequest(cursor: '0', changes: [ChangeDto.fromJson(fromOldClient)!]),
+      );
+      await phone.sync.syncNow();
+
+      final row = (await phone.changes.changeById(block.syncId))!;
+      expect(row.comment, 'chapter two');
+      expect(row.paused, isTrue);
+    });
+
+    test('an unsent edit from before the update does not wipe a mark the app never read', () async {
+      final updated = Device(server);
+      addTearDown(updated.close);
+      await updated.sync.syncNow();
+      await interrupt(phone);
+      await phone.sync.syncNow();
+
+      // Edited twice while offline, so it wins, with the mark never read.
+      await updated.changes.setComment(block.syncId, 'chapter one');
+      await updated.changes.setComment(block.syncId, 'chapter two');
+      expect((await updated.changes.changeById(block.syncId))!.paused, isNull);
+      await updated.sync.syncNow();
+      await phone.sync.syncNow();
+
+      for (final device in [updated, phone]) {
+        final row = (await device.changes.changeById(block.syncId))!;
+        expect(row.comment, 'chapter two');
+        expect(row.paused, isTrue);
+      }
+    });
+
+    test(
+      'a Back on the watch keeps its plan when its start is moved before the first sync',
+      () async {
+        final watch = Device(server, pushesPlans: false);
+        addTearDown(watch.close);
+        await interrupt(phone);
+        await phone.sync.syncNow();
+        await watch.sync.syncNow();
+
+        final plannedEnd = DateTime(2026, 1, 5, 10, 20);
+        await watch.store.namePlanOf('back');
+        await watch.changes.applyRelayedSwitch(
+          changeSyncId: 'back',
+          activityId: work.syncId,
+          at: DateTime(2026, 1, 5, 9, 50),
+          resumes: block.syncId,
+          plannedEnd: plannedEnd,
+        );
+        final corrected = DateTime(2026, 1, 5, 9, 45);
+        await watch.changes.setChangedAt('back', corrected);
+        await watch.sync.syncNow();
+        await phone.sync.syncNow();
+
+        final row = (await phone.changes.changeById('back'))!;
+        expect(row.changedAt, corrected);
+        expect(row.plannedEnd, plannedEnd);
+        expect(await phone.changes.loadPausedBlocks(), isEmpty);
+
+        // From here on the server's plan stands, as for every other block.
+        await watch.changes.setComment('back', 'chapter two');
+        expect((await watch.store.pendingChanges()).single.namesPlan, isFalse);
+      },
+    );
   });
 
   // Observed in the wild (2026-08-10): one device sat on the same cursor for a

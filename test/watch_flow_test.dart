@@ -816,6 +816,128 @@ void main() {
     });
   });
 
+  group('pausing', () {
+    late String deepWorkChangeId;
+    final interrupted = find.byKey(const ValueKey('tile-interrupted'));
+    final openRecent = find.byKey(const ValueKey('open-recent'));
+
+    /// Deep work running for 7 minutes, and a phone that knows pauses.
+    Future<void> seedRunning(AppDatabase db) async {
+      await seedBookmarks(db);
+      await SyncStore(db).setPeerAcceptsPause(true);
+      deepWorkChangeId = (await DriftChangeRepository(
+        db,
+      ).switchTo(deepWorkId, at: DateTime.now().subtract(const Duration(minutes: 7)))).syncId;
+      await DriftChangeRepository(db).setComment(deepWorkChangeId, 'chapter two');
+    }
+
+    testWidgets('two taps on interrupted pause the block, two on the back tile bring it back', (
+      tester,
+    ) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedRunning);
+      final changes = DriftChangeRepository(db);
+
+      await tapTile(tester, interrupted);
+      expect((await changes.loadPausedBlocks()).single.change.syncId, deepWorkChangeId);
+      expect(bridge.sent.whereType<SwitchRequest>().single.pauses, isTrue);
+      expect(tester.takeException(), isNull);
+
+      final back = find.byKey(ValueKey('back-$deepWorkChangeId'));
+      expect(find.descendant(of: back, matching: find.text('BACK TO')), findsOneWidget);
+      expect(find.descendant(of: back, matching: find.text('Deep work')), findsOneWidget);
+      await tapTile(tester, back);
+
+      expect(await changes.loadPausedBlocks(), isEmpty);
+      final current = (await changes.currentChange())!;
+      expect(current.comment, 'chapter two');
+      expect(await changes.activityIdsForChange(current.syncId), [deepWorkId]);
+      expect(bridge.sent.whereType<SwitchRequest>().last.resumes, deepWorkChangeId);
+      expect(back, findsNothing);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('recent has a row of its own, and lists every paused block first', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      late String emailChangeId;
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedRunning(db);
+          final changes = DriftChangeRepository(db);
+          final now = DateTime.now();
+          emailChangeId = (await changes.switchTo(
+            emailId,
+            at: now.subtract(const Duration(minutes: 5)),
+            pauses: true,
+          )).syncId;
+          await changes.switchTo(
+            deepWorkId,
+            at: now.subtract(const Duration(minutes: 3)),
+            pauses: true,
+          );
+        },
+      );
+
+      expect(find.textContaining('+1'), findsOneWidget);
+      await tester.ensureVisible(openRecent);
+      await settle(tester);
+      expect(tester.getTopLeft(openRecent).dy, greaterThan(tester.getBottomLeft(interrupted).dy));
+
+      await tester.tap(openRecent);
+      await settle(tester);
+
+      final newest = find.byKey(ValueKey('paused-$emailChangeId'));
+      final older = find.byKey(ValueKey('paused-$deepWorkChangeId'));
+      expect(find.descendant(of: newest, matching: find.text('PAUSED')), findsOneWidget);
+      expect(tester.getTopLeft(newest).dy, lessThan(tester.getTopLeft(older).dy));
+      expect(find.byKey(ValueKey('recent-$emailChangeId')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tapTile(tester, older);
+      expect(find.text('back to'), findsNothing);
+      expect(bridge.sent.whereType<SwitchRequest>().single.resumes, deepWorkChangeId);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('a phone that does not know pauses leaves the watch as it was', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedRunning(db);
+          await DriftChangeRepository(db).setPaused(deepWorkChangeId, true);
+          await DriftChangeRepository(db).switchTo(emailId);
+          await SyncStore(db).setPeerAcceptsPause(false);
+        },
+      );
+
+      expect(interrupted, findsNothing);
+      expect(find.byKey(ValueKey('back-$deepWorkChangeId')), findsNothing);
+      expect(tester.getTopLeft(openRecent).dy, tester.getTopLeft(tile(kUnsortedActivityId)).dy);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('with nothing running there is nothing to interrupt', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(tester, bridge, seed: (db) => SyncStore(db).setPeerAcceptsPause(true));
+
+      expect(interrupted, findsNothing);
+      expect(tile(kUnsortedActivityId), findsOneWidget);
+
+      await disposeApp(tester);
+    });
+  });
+
   testWidgets('the physical back unwinds one level and only exits at home', (tester) async {
     // The watch has a hardware button, and it must not drop out of the app from
     // three screens in.

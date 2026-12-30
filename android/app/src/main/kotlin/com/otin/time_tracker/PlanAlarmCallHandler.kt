@@ -18,7 +18,7 @@ import io.flutter.plugin.common.MethodChannel
 class PlanAlarmCallHandler(private val activity: Activity) : MethodChannel.MethodCallHandler {
     private val alarm = PlanAlarm(activity.applicationContext)
     private val notificationManager = activity.getSystemService(NotificationManager::class.java)
-    private val asked = activity.getSharedPreferences("plan_alarm", Context.MODE_PRIVATE)
+    private val asked = activity.getSharedPreferences(PlanAlarm.PREFERENCES, Context.MODE_PRIVATE)
 
     private val awaitingPermission = mutableListOf<MethodChannel.Result>()
 

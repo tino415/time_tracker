@@ -49,7 +49,7 @@ const _desktop = Size(900, 800);
 
 /// A control that is always on the Now screen and does something checkable —
 /// the target the focus tests tab towards. `NeoButton` uppercases its label.
-const _startNow = '▶ START NOW · NAME IT LATER';
+const _startNow = '▶ START NOW';
 
 /// The primary button `_FirstRunEmpty` offers when the database has no
 /// activities yet — the one case where the focus ring and the fill it sits on
@@ -649,6 +649,98 @@ void main() {
     expect(field.focusNode?.hasFocus, isTrue);
 
     await disposeApp(tester);
+  });
+
+  group('pausing', () {
+    /// Reading waits since yesterday and Deep work since an hour ago.
+    Future<void> seedTwoWaiting(AppDatabase db) async {
+      await _seedPair(db);
+      final activities = await DriftActivityRepository(db).loadActivities();
+      final reading = activities.firstWhere((a) => a.name == _other);
+      final work = activities.firstWhere((a) => a.name != _other);
+      final changes = DriftChangeRepository(db);
+      await changes.deleteChange((await changes.currentChange())!.syncId);
+      await DriftActivityRepository(db).ensureUnsorted();
+      final now = DateTime.now();
+      await changes.switchTo(reading.syncId, at: now.subtract(const Duration(hours: 24)));
+      await changes.switchTo(work.syncId, at: now.subtract(const Duration(hours: 2)), pauses: true);
+      await changes.switchTo(
+        kUnsortedActivityId,
+        at: now.subtract(const Duration(hours: 1)),
+        pauses: true,
+      );
+    }
+
+    Future<List<String>> waiting(AppDatabase db) async => [
+      for (final paused in await DriftChangeRepository(db).loadPausedBlocks())
+        paused.activityIds.single,
+    ];
+
+    testWidgets('i pauses the running block and b brings it back', (tester) async {
+      final db = await bootApp(tester, viewport: _desktop, seed: _seed);
+      final work = (await DriftActivityRepository(db).loadActivities()).single;
+
+      await _press(tester, PhysicalKeyboardKey.keyI, LogicalKeyboardKey.keyI);
+      expect(await waiting(db), [work.syncId]);
+      expect(inScreen(NowScreen, find.text(kUnsortedName)), findsWidgets);
+
+      await _press(tester, PhysicalKeyboardKey.keyB, LogicalKeyboardKey.keyB);
+      expect(await waiting(db), isEmpty);
+      final changes = DriftChangeRepository(db);
+      expect(await changes.loadChanges(), hasLength(3));
+      expect(await changes.activityIdsForChange((await changes.currentChange())!.syncId), [
+        work.syncId,
+      ]);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('i leaves a block with no activity running', (tester) async {
+      final db = await bootApp(
+        tester,
+        viewport: _desktop,
+        seed: (db) async {
+          await _seed(db);
+          await db.delete(db.activityChangeActivities).go();
+        },
+      );
+
+      await _press(tester, PhysicalKeyboardKey.keyI, LogicalKeyboardKey.keyI);
+
+      expect(await DriftChangeRepository(db).loadChanges(), hasLength(1));
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('b takes the newest, and a held key takes no more', (tester) async {
+      final db = await bootApp(tester, viewport: _desktop, seed: seedTwoWaiting);
+      final reading = (await DriftActivityRepository(
+        db,
+      ).loadActivities()).firstWhere((a) => a.name == _other);
+      expect(await waiting(db), hasLength(2));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyB, platform: 'web');
+      await settle(tester);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyB, platform: 'web');
+      await settle(tester);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyB, platform: 'web');
+      await settle(tester);
+
+      expect(await waiting(db), [reading.syncId]);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('i with nothing running and b with nothing waiting do nothing', (tester) async {
+      final db = await bootApp(tester, viewport: _desktop);
+
+      await _press(tester, PhysicalKeyboardKey.keyI, LogicalKeyboardKey.keyI);
+      await _press(tester, PhysicalKeyboardKey.keyB, LogicalKeyboardKey.keyB);
+
+      expect(await db.select(db.activityChanges).get(), isEmpty);
+
+      await disposeApp(tester);
+    });
   });
 
   testWidgets('Escape is the way out of the field', (tester) async {

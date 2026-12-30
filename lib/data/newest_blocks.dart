@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/block.dart';
@@ -30,8 +32,18 @@ Future<List<Block>> loadNewestBlocks(
 final newestBlocksProvider = StreamProvider.autoDispose<List<Block>>((ref) async* {
   final changes = ref.watch(changeRepositoryProvider);
   final activities = await ref.watch(activitiesStreamProvider.future);
-  yield await loadNewestBlocks(changes, activities);
-  await for (final _ in changes.changeWrites()) {
-    yield await loadNewestBlocks(changes, activities);
-  }
+  yield* reloadedOnWrites(changes, () => loadNewestBlocks(changes, activities));
 });
+
+/// What [load] gives now and after every write, one made during a load included.
+Stream<T> reloadedOnWrites<T>(ChangeRepository changes, Future<T> Function() load) async* {
+  final due = StreamController<void>()..add(null);
+  final writes = changes.changeWrites().listen(due.add);
+  try {
+    await for (final _ in due.stream) {
+      yield await load();
+    }
+  } finally {
+    await writes.cancel();
+  }
+}

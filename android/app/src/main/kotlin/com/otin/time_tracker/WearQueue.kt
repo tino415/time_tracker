@@ -84,12 +84,20 @@ object WearQueue {
      * it is.
      */
     fun endsBlock(file: File, changeId: String, startedAt: Long): Boolean {
-        val parked = synchronized(lock) { read(file) }
-        val merged = parked.payloadsOf("merge").map { it.optString("changeSyncId") }.toSet()
+        val parked = parkedIn(file)
+        val merged = parked.mergedIds()
         return changeId in merged || parked.payloadsOf("switch").any {
             it.optLong("at") > startedAt && it.optString("changeSyncId") !in merged
         }
     }
+
+    /** Whether a parked message merges the block that [changeId] opened away. */
+    fun mergesAway(file: File, changeId: String): Boolean = changeId in parkedIn(file).mergedIds()
+
+    private fun parkedIn(file: File): List<JSONObject> = synchronized(lock) { read(file) }
+
+    private fun List<JSONObject>.mergedIds(): Set<String> =
+        payloadsOf("merge").map { it.optString("changeSyncId") }.toSet()
 
     private fun List<JSONObject>.payloadsOf(type: String): List<JSONObject> =
         filter { it.optString("type") == type }.mapNotNull { it.optJSONObject("payload") }

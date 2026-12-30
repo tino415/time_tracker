@@ -1,5 +1,7 @@
 package com.otin.time_tracker
 
+import android.app.AlarmManager
+import android.content.Context
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.MessageClient
 import com.otin.time_tracker.support.FakeMessageEvent
@@ -12,11 +14,13 @@ import io.mockk.verify
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import java.io.File
 
 /**
@@ -151,7 +155,146 @@ class WearListenerServiceTest {
         assertNothingSent()
     }
 
+    @Test
+    fun `a Back from the watch arms its alarm while the app is closed`() {
+        cacheInterruptionStartedAt(now - 60_000)
+
+        bringBack("back", at = now, plannedEnd = now + 30 * MINUTE)
+
+        val plan = armedPlan()!!
+        assertEquals("back", plan.changeId)
+        assertEquals(now + 30 * MINUTE, plan.endsAt)
+        assertEquals("Report · planned time is up", plan.title)
+        assertEquals("Planned until 10:05. Still tracking.", plan.body)
+        assertEquals(listOf("switch"), queuedTypes())
+    }
+
+    @Test
+    fun `a Back from the watch arms its alarm while the app is in the background`() {
+        cacheInterruptionStartedAt(now - 60_000)
+        WearBridge.isEngineListening = true
+
+        bringBack("back", at = now, plannedEnd = now + 30 * MINUTE)
+
+        assertEquals("back", armedPlan()?.changeId)
+        assertEquals(emptyList<String>(), queuedTypes())
+    }
+
+    @Test
+    fun `an older Back does not replace a newer alarm`() {
+        bringBack("newer", at = now, plannedEnd = now + 30 * MINUTE)
+
+        bringBack("older", at = now - 60_000, plannedEnd = now + 20 * MINUTE)
+
+        assertEquals("newer", armedPlan()?.changeId)
+    }
+
+    @Test
+    fun `a Back older than the cached block arms nothing`() {
+        cacheInterruptionStartedAt(now)
+
+        bringBack("older", at = now - 60_000, plannedEnd = now + 20 * MINUTE)
+
+        assertNull(armedPlan())
+    }
+
+    @Test
+    fun `a Back older than a parked switch arms nothing`() {
+        receive("switch", """{"changeSyncId":"walk","activityId":"a2","at":$now,"plannedEnd":null,"alarmTitle":null}""")
+
+        bringBack("older", at = now - 60_000, plannedEnd = now + 20 * MINUTE)
+
+        assertNull(armedPlan())
+    }
+
+    @Test
+    fun `a Back whose time is already up arms nothing`() {
+        bringBack("late", at = now - 30 * MINUTE, plannedEnd = now - MINUTE)
+
+        assertNull(armedPlan())
+    }
+
+    @Test
+    fun `merging the Back away brings the old alarm back`() {
+        PlanAlarm(service).arm(plan("report", startedAt = now - 20 * MINUTE, endsAt = now + 10 * MINUTE))
+        bringBack("back", at = now, plannedEnd = now + 30 * MINUTE)
+
+        receive("merge", """{"changeSyncId":"back","version":2}""")
+
+        assertEquals("report", armedPlan()?.changeId)
+        assertEquals(now + 10 * MINUTE, armedPlan()?.endsAt)
+    }
+
+    @Test
+    fun `merging a Back that replaced no alarm cancels its own`() {
+        bringBack("back", at = now, plannedEnd = now + 30 * MINUTE)
+
+        receive("merge", """{"changeSyncId":"back","version":2}""")
+
+        assertNull(armedPlan())
+    }
+
+    @Test
+    fun `merging another block leaves the alarm alone`() {
+        bringBack("back", at = now, plannedEnd = now + 30 * MINUTE)
+
+        receive("merge", """{"changeSyncId":"walk","version":2}""")
+
+        assertEquals("back", armedPlan()?.changeId)
+    }
+
+    @Test
+    fun `an older alarm armed again forgets the newer block it takes over from`() {
+        PlanAlarm(service).arm(plan("report", startedAt = now - 20 * MINUTE, endsAt = now + 10 * MINUTE))
+        PlanAlarm(service).arm(plan("merged", startedAt = now - 5 * MINUTE, endsAt = now + 30 * MINUTE))
+        PlanAlarm(service).arm(plan("report", startedAt = now - 20 * MINUTE, endsAt = now + 10 * MINUTE))
+
+        receive("merge", """{"changeSyncId":"report","version":2}""")
+
+        assertNull(armedPlan())
+    }
+
+    @Test
+    fun `a Back whose alarm cannot be set is parked all the same`() {
+        service.getSharedPreferences(PlanAlarm.PREFERENCES, Context.MODE_PRIVATE)
+            .edit().putString("plans", "torn").commit()
+
+        bringBack("back", at = now, plannedEnd = now + 30 * MINUTE)
+
+        assertEquals(listOf("switch"), queuedTypes())
+    }
+
+    private val now = System.currentTimeMillis()
+
+    private fun receive(type: String, payload: String) =
+        service.onMessageReceived(FakeMessageEvent(WearBridge.PATH, envelopeBytes(type, payload)))
+
+    private fun bringBack(changeId: String, at: Long, plannedEnd: Long) = receive(
+        "switch",
+        """
+        {
+          "changeSyncId":"$changeId","activityId":"a1","at":$at,"resumes":"report","plannedEnd":$plannedEnd,
+          "alarmTitle":"Report · planned time is up","alarmBody":"Planned until 10:05. Still tracking."
+        }
+        """,
+    )
+
+    private fun plan(changeId: String, startedAt: Long, endsAt: Long) =
+        PlanAlarm.Plan(changeId, startedAt, endsAt, title = "Report", body = "Planned")
+
+    private fun cacheInterruptionStartedAt(startedAt: Long) = CurrentStateCache.write(
+        service,
+        cacheFile,
+        """{"current":{"changeId":"interruption","startedAt":$startedAt}}""",
+    )
+
+    private fun armedPlan(): PlanAlarm.Plan? =
+        shadowOf(service.getSystemService(AlarmManager::class.java)).peekNextScheduledAlarm()
+            ?.let { PlanAlarm.planIn(shadowOf(it.operation).savedIntent) }
+
     private companion object {
+        const val MINUTE = 60_000L
+
         lateinit var injectedMessageClient: MessageClient
     }
 }

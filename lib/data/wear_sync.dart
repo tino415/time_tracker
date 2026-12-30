@@ -5,12 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/block.dart';
+import '../domain/paused.dart';
+import '../domain/plan.dart';
 import '../domain/recent_blocks.dart';
 import '../domain/unsorted.dart';
 import '../domain/wear_protocol.dart';
 import 'database.dart' show Activity;
 import 'manual_sync.dart';
 import 'newest_blocks.dart';
+import 'paused_blocks.dart';
 import 'providers.dart';
 import 'repositories.dart';
 import 'sync_service.dart';
@@ -327,6 +330,8 @@ class WearSyncService {
         :final current,
         :final past,
         :final acceptsMerge,
+        :final acceptsPause,
+        :final paused,
         :final credentialVersion,
       ):
         if (!_isWatch) return;
@@ -344,17 +349,14 @@ class WearSyncService {
         }
         await _activities.applyBookmarkSnapshot(activities);
         await _syncStore.setPeerAcceptsMerge(acceptsMerge);
+        await _syncStore.setPeerAcceptsPause(acceptsPause);
         // Same change ids and instants as the phone's, so these reproduce its
         // boundaries rather than inventing second ones, and the watch reads its
         // recent list and the block to merge into from its own timeline.
+        await _adoptPausedBlocks(paused ?? const []);
         for (final block in past) {
-          await _adoptPeerBlock(
-            changeId: block.changeId,
-            activities: block.activities,
-            startedAt: block.startedAt,
-            version: block.version,
-            comment: block.comment,
-          );
+          final unpaused = await _saysNoLongerPaused(message, block.changeId, block.version);
+          await _adoptPastBlock(block, paused: unpaused ? false : null);
         }
         if (current != null) {
           // Not applyRelayedSwitch: that skips a change it already has, which is
@@ -367,21 +369,22 @@ class WearSyncService {
             startedAt: current.startedAt,
             version: current.version,
             comment: current.comment,
+            plan: current.namesPlan ? PeerPlan(current.plannedEnd) : null,
+            paused: await _saysNoLongerPaused(message, current.changeId, current.version)
+                ? false
+                : null,
           );
         }
         await _dropBoundariesThePhoneMerged(past, current);
+        await _dropPausesThePhoneLacks(message);
+        await _syncStore.leavePlansToOthers(message.changeIds);
 
-      case SwitchRequest(:final changeSyncId, :final activityId, :final at, :final comment):
+      case SwitchRequest(:final activityId, :final at):
         // Applied on whichever side receives it. In practice that is the phone,
         // but the same handler on the watch makes a future phone → watch relay
         // work without new code.
-        final opened = await _changes.applyRelayedSwitch(
-          changeSyncId: changeSyncId,
-          activityId: activityId,
-          at: at,
-          comment: comment,
-        );
-        if (opened) {
+        if (activityId == kUnsortedActivityId) await _activities.ensureUnsorted();
+        if (await _applySwitch(message)) {
           await _activities.touchUsed(activityId, at, push: !_isWatch);
           // The peer's view of "what is tracking" just changed.
           if (!_isWatch) await _pushSnapshot(force: true);
@@ -443,53 +446,86 @@ class WearSyncService {
             version: change.version,
             activity: _wearActivity(tracked),
             comment: change.comment,
+            plannedEnd: change.plannedEnd,
           );
         }
       }
     }
 
+    final waiting = await _waitingBlocks(all);
+    final paused = _withinLimits(waiting);
+
     return BookmarkSnapshot(
       activities: bookmarked,
       current: current,
-      past: await _pastBlocks(all),
+      past: await _pastBlocks(all, budget: _pastBudget - _encodedSize(paused)),
       acceptsMerge: true,
+      acceptsPause: true,
+      paused: paused,
+      pausedComplete: paused.length == waiting.length,
       // The number only. It is what lets the watch fetch a credential when there
       // is one to fetch, and stay silent when there is not.
       credentialVersion: await _syncStore.credentialVersion(),
     );
   }
 
-  /// What the past blocks may take of a snapshot, well under the Data Layer's
+  static const _pausedLimit = 20;
+
+  Future<List<WearPausedBlock>> _waitingBlocks(List<Activity> all) async => [
+    for (final (:paused, :closedBy) in await loadPausedPairs(_changes, all))
+      WearPausedBlock(
+        block: _pastBlock(paused),
+        closedBy: _pastBlock(closedBy),
+        plannedEnd: paused.change.plannedEnd,
+      ),
+  ];
+
+  /// The newest of [waiting] that fit, leaving at least half of [_pastBudget]
+  /// to the past blocks.
+  List<WearPausedBlock> _withinLimits(List<WearPausedBlock> waiting) {
+    final kept = waiting.take(_pausedLimit).toList();
+    while (kept.isNotEmpty && _encodedSize(kept) > _pastBudget ~/ 2) {
+      kept.removeLast();
+    }
+    return kept;
+  }
+
+  /// What the past and paused blocks may take of a snapshot, well under the Data Layer's
   /// message limit, so long notes cannot stop the snapshot from going out.
   static const _pastBudget = 64 * 1024;
 
   /// The finished blocks from the previous one back to the oldest the recent
   /// list names, every block in between included, so the ends the watch derives
   /// are the ones this device has.
-  Future<List<PastBlock>> _pastBlocks(List<Activity> all) async {
+  Future<List<PastBlock>> _pastBlocks(List<Activity> all, {required int budget}) async {
     final blocks = await loadNewestBlocks(_changes, all);
     if (blocks.length < 2) return const [];
 
     final oldestListed = recentBlocks(blocks).where((b) => !b.isOpen).lastOrNull;
     final reach = oldestListed == null ? 1 : blocks.indexOf(oldestListed);
-    final past = [
-      for (final block in blocks.sublist(1, reach + 1))
-        PastBlock(
-          changeId: block.change.syncId,
-          startedAt: block.start,
-          version: block.change.version,
-          activities: [for (final a in block.activities) _wearActivity(a)],
-          comment: block.comment,
-        ),
-    ];
-    while (past.length > 1 && _encodedSize(past) > _pastBudget) {
+    final past = [for (final block in blocks.sublist(1, reach + 1)) _pastBlock(block)];
+    while (past.length > 1 && _encodedSize(past) > budget) {
       past.removeLast();
     }
     return past;
   }
 
-  int _encodedSize(List<PastBlock> past) =>
-      utf8.encode(jsonEncode([for (final b in past) b.toPayload()])).length;
+  PastBlock _pastBlock(Block block) => PastBlock(
+    changeId: block.change.syncId,
+    startedAt: block.start,
+    version: block.change.version,
+    activities: [for (final a in block.activities) _wearActivity(a)],
+    comment: block.comment,
+  );
+
+  int _encodedSize(List<Object> blocks) =>
+      utf8.encode(jsonEncode(blocks, toEncodable: _payloadOf)).length;
+
+  static Object? _payloadOf(Object? block) => switch (block) {
+    PastBlock() => block.toPayload(),
+    WearPausedBlock() => block.toPayload(),
+    _ => throw UnsupportedError('$block has no payload'),
+  };
 
   WearActivity _wearActivity(Activity a) =>
       WearActivity(syncId: a.syncId, name: a.name, color: a.color);
@@ -497,23 +533,85 @@ class WearSyncService {
   /// Watch side: a block from the phone's snapshot, written under the phone's
   /// change id. Its activities may not be bookmarked, so each gets a row of its
   /// own before the block can reference it.
-  Future<void> _adoptPeerBlock({
+  ///
+  /// Returns false when this watch holds a newer version of it.
+  Future<bool> _adoptPeerBlock({
     required String changeId,
     required List<WearActivity> activities,
     required DateTime startedAt,
     required int? version,
     required String? comment,
+    PeerPlan? plan,
+    bool? paused,
   }) async {
     for (final activity in activities) {
       await _activities.ensurePeerActivity(activity);
     }
-    await _changes.applyPeerBlock(
+    return _changes.applyPeerBlock(
       changeSyncId: changeId,
       activityIds: [for (final a in activities) a.syncId],
       at: startedAt,
       version: version,
       comment: comment,
+      plan: plan,
+      paused: paused,
     );
+  }
+
+  Future<bool> _adoptPastBlock(PastBlock block, {PeerPlan? plan, bool? paused}) => _adoptPeerBlock(
+    changeId: block.changeId,
+    activities: block.activities,
+    startedAt: block.startedAt,
+    version: block.version,
+    comment: block.comment,
+    plan: plan,
+    paused: paused,
+  );
+
+  /// Watch side: each paused block with the one that closed it. A boundary this
+  /// watch has between the two would end the block early and count minutes it
+  /// does not have, so what the phone merged away there goes.
+  Future<void> _adoptPausedBlocks(List<WearPausedBlock> waiting) async {
+    final parked = await _parkedChangeIds();
+    for (final WearPausedBlock(:block, :closedBy, :plannedEnd) in waiting) {
+      final adopted = await _adoptPastBlock(block, plan: PeerPlan(plannedEnd), paused: true);
+      final closed = await _adoptPastBlock(closedBy);
+      if (!adopted || !closed) continue;
+      await _changes.dropChangesThePeerLacks(
+        from: block.startedAt,
+        to: closedBy.startedAt,
+        keep: {...parked, block.changeId, closedBy.changeId},
+      );
+    }
+  }
+
+  /// Watch side: the phone's version of [changeId] is newer than this watch's
+  /// and does not wait. Written together with that version, or a sync could
+  /// offer the server this watch's old mark under it.
+  Future<bool> _saysNoLongerPaused(BookmarkSnapshot snapshot, String changeId, int? version) async {
+    final mine = await _changes.changeById(changeId);
+    return mine?.paused == true &&
+        version != null &&
+        version > mine!.version &&
+        snapshot.listsPausesBackTo(mine.changedAt);
+  }
+
+  /// Watch side: take the mark off what the phone no longer lists. Only a
+  /// snapshot that knows the running block can say so: any other was built
+  /// before this watch's last tap, which may be the pause itself.
+  Future<void> _dropPausesThePhoneLacks(BookmarkSnapshot snapshot) async {
+    final listed = snapshot.paused;
+    if (listed == null) return;
+    final running = await _changes.currentChange();
+    if (running == null || !snapshot.changeIds.contains(running.syncId)) return;
+
+    final waiting = {for (final p in listed) p.block.changeId};
+    await _changes.dropPausesThePeerLacks([
+      for (final marked in await _changes.loadPausedBlocks())
+        if (!waiting.contains(marked.change.syncId) &&
+            snapshot.listsPausesBackTo(marked.change.changedAt))
+          marked.change.syncId,
+    ]);
   }
 
   /// Watch side: the snapshot carries every boundary between its oldest past
@@ -522,24 +620,25 @@ class WearSyncService {
   /// relay is still parked in the outbox.
   Future<void> _dropBoundariesThePhoneMerged(List<PastBlock> past, CurrentBlock? current) async {
     if (past.isEmpty) return;
-    final parked = {
-      for (final entry in await _outbox.pending())
-        if (WearOutboxStore.decode(entry)
-            case SwitchRequest(:final changeSyncId) ||
-                AssignRequest(:final changeSyncId) ||
-                RetimeRequest(:final changeSyncId))
-          changeSyncId,
-    };
     await _changes.dropChangesThePeerLacks(
       from: past.last.startedAt,
       to: current?.startedAt ?? past.first.startedAt,
       keep: {
-        ...parked,
+        ...await _parkedChangeIds(),
         for (final block in past) block.changeId,
         if (current != null) current.changeId,
       },
     );
   }
+
+  Future<Set<String>> _parkedChangeIds() async => {
+    for (final entry in await _outbox.pending())
+      if (WearOutboxStore.decode(entry)
+          case SwitchRequest(:final changeSyncId) ||
+              AssignRequest(:final changeSyncId) ||
+              RetimeRequest(:final changeSyncId))
+        changeSyncId,
+  };
 
   /// Phone → watch. [force] skips the unchanged-since-last-send check.
   Future<void> _pushSnapshot({bool force = false}) async {
@@ -581,28 +680,69 @@ class WearSyncService {
   /// out of range, then relayed under the id just minted. If the relay fails,
   /// the local row still carries that id, so a later sync reconciles rather
   /// than duplicating.
-  Future<void> requestSwitch(String activityId, {DateTime? at, String? comment}) async {
-    final changeSyncId = _uuid.v4();
-    final when = at ?? DateTime.now();
-
-    await _changes.applyRelayedSwitch(
-      changeSyncId: changeSyncId,
+  Future<void> requestSwitch(String activityId, {DateTime? at, String? comment}) => _switchAndRelay(
+    SwitchRequest(
+      changeSyncId: _uuid.v4(),
       activityId: activityId,
-      at: when,
+      at: at ?? DateTime.now(),
       comment: comment,
-    );
+    ),
+  );
+
+  Future<void> _switchAndRelay(SwitchRequest request) async {
+    // Before the row it is about: a sync could otherwise push the block between
+    // the two writes, saying nothing of its plan.
+    if (request.plannedEnd != null) await _syncStore.namePlanOf(request.changeSyncId);
+    await _applySwitch(request);
     // Recorded, not pushed. What the watch knows of this activity came over the
     // relay, which carries name and colour and no more — so the row it holds is
     // a partial view, and offering it to the server would state the missing
     // fields (the parent link, above all) as this device's own fact.
-    await _activities.touchUsed(activityId, when, push: !_isWatch);
+    await _activities.touchUsed(request.activityId, request.at, push: !_isWatch);
 
-    await _relay(
+    await _relay(request);
+  }
+
+  Future<bool> _applySwitch(SwitchRequest request) => _changes.applyRelayedSwitch(
+    changeSyncId: request.changeSyncId,
+    activityId: request.activityId,
+    at: request.at,
+    comment: request.comment,
+    pauses: request.pauses,
+    resumes: request.resumes,
+    plannedEnd: request.plannedEnd,
+  );
+
+  /// Watch side: leave the running block waiting and start an unnamed one, now.
+  Future<void> requestInterrupt() async {
+    await _activities.ensureUnsorted();
+    await _switchAndRelay(
       SwitchRequest(
-        changeSyncId: changeSyncId,
-        activityId: activityId,
-        at: when,
-        comment: comment,
+        changeSyncId: _uuid.v4(),
+        activityId: kUnsortedActivityId,
+        at: DateTime.now(),
+        pauses: true,
+      ),
+    );
+  }
+
+  /// Watch side: bring [paused] back with its note and the minutes it had left.
+  /// Does nothing for a block that has been brought back already.
+  Future<void> requestBringBack(Block paused) async {
+    final stored = await _changes.changeById(paused.change.syncId);
+    if (stored?.paused != true) return;
+    final now = DateTime.now();
+    final plannedEnd = plannedEndIfBroughtBackAt(now, paused);
+    await _switchAndRelay(
+      SwitchRequest(
+        changeSyncId: _uuid.v4(),
+        activityId: paused.activities.single.syncId,
+        at: now,
+        comment: paused.comment,
+        resumes: paused.change.syncId,
+        plannedEnd: plannedEnd,
+        alarmTitle: plannedEnd == null ? null : planAlertTitle(paused.activities),
+        alarmBody: plannedEnd == null ? null : planAlertBody(plannedEnd),
       ),
     );
   }
@@ -714,6 +854,11 @@ final isWatchProvider = Provider<bool>((ref) => false);
 /// Watch side: the menu offers MERGE INTO only while this holds.
 final peerAcceptsMergeProvider = StreamProvider.autoDispose<bool>((ref) {
   return ref.watch(syncStoreProvider).watchPeerAcceptsMerge();
+});
+
+/// Watch side: INTERRUPTED and BACK TO are offered only while this holds.
+final peerAcceptsPauseProvider = StreamProvider.autoDispose<bool>((ref) {
+  return ref.watch(syncStoreProvider).watchPeerAcceptsPause();
 });
 
 /// Live reachability of the peer, for the watch's connection dot.

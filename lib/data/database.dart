@@ -109,6 +109,10 @@ class ActivityChanges extends Table {
 
   /// The instant the block is planned to run until, or null without a plan.
   IntColumn get plannedEnd => integer().map(const EpochMillisConverter()).nullable()();
+
+  /// Whether the block waits to be brought back, or null when no device has
+  /// said, which a sync must not mistake for "no".
+  BoolColumn get paused => boolean().nullable()();
   IntColumn get version => integer().withDefault(const Constant(1))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
 
@@ -165,7 +169,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -195,6 +199,12 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 6) {
         await m.addColumn(activityChanges, activityChanges.plannedEnd);
+      }
+      if (from < 7) {
+        await m.addColumn(activityChanges, activityChanges.paused);
+        // The older app passed over the marks it was sent, so everything has to
+        // be read from the server again.
+        await (delete(syncMeta)..where((t) => t.key.equals('cursor'))).go();
       }
     },
     beforeOpen: (details) async {

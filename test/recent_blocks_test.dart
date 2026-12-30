@@ -91,8 +91,13 @@ void main() {
   });
 
   test('at most 10, the running block included', () {
-    final many = [for (var i = 0; i < 12; i++) ([email], 'note $i')];
-    final blocks = timeline([...many, ([call], null)]);
+    final many = [
+      for (var i = 0; i < 12; i++) ([email], 'note $i'),
+    ];
+    final blocks = timeline([
+      ...many,
+      ([call], null),
+    ]);
 
     final recent = recentBlocks(blocks);
 
@@ -100,8 +105,27 @@ void main() {
     expect(ids(recent), [for (var i = 11; i >= 3; i--) 'c$i', 'c12']);
   });
 
+  test('every block with the activity and note of a paused one is left out', () {
+    final blocks = timeline([
+      ([email], 'reply to X'),
+      ([email], 'other'),
+      ([email], 'reply to X'),
+      ([call], 'vendor'),
+      ([email], 'reply to X'),
+    ]);
+
+    expect(ids(recentBlocks(blocks, paused: [blocks[2]])), ['c3', 'c1']);
+  });
+
   test('nothing to list is an empty list', () {
     expect(recentBlocks(const []), isEmpty);
-    expect(recentBlocks(timeline([([unnamed], null)])), isEmpty);
+    expect(
+      recentBlocks(
+        timeline([
+          ([unnamed], null),
+        ]),
+      ),
+      isEmpty,
+    );
   });
 }

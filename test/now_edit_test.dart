@@ -187,7 +187,7 @@ void main() {
     );
 
     // Start an unnamed block over the top of the seeded one.
-    await tester.tap(inScreen(NowScreen, find.text('▶ START NOW · NAME IT LATER')));
+    await tester.tap(inScreen(NowScreen, find.text('▶ START NOW')));
     await settle(tester);
 
     expect(inScreen(NowScreen, find.text('▸ WHAT IS THIS?')), findsOneWidget);

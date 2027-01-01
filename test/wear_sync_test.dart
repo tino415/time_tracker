@@ -8,10 +8,13 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
+import 'package:time_tracker/data/repositories.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/wear_outbox.dart';
 import 'package:time_tracker/data/wear_sync.dart';
 import 'package:time_tracker/domain/block.dart';
+import 'package:time_tracker/domain/paused.dart';
+import 'package:time_tracker/domain/plan.dart';
 import 'package:time_tracker/domain/recent_blocks.dart';
 import 'package:time_tracker/domain/unsorted.dart';
 import 'package:time_tracker/domain/wear_protocol.dart';
@@ -1427,7 +1430,10 @@ void main() {
       // row past the version the watch's delete landed at.
       await phoneChanges.setComment(callChange.syncId, 'vendor');
       await phoneChanges.setComment(callChange.syncId, 'vendor call');
-      expect((await phoneChanges.changeById(callChange.syncId))!.version, greaterThan(merge.version));
+      expect(
+        (await phoneChanges.changeById(callChange.syncId))!.version,
+        greaterThan(merge.version),
+      );
       phoneBridge.sent.clear();
 
       await deliverToPhone();
@@ -1440,7 +1446,10 @@ void main() {
     });
 
     test('a block merged away on the phone leaves the watch at the next snapshot', () async {
-      final later = await phoneChanges.switchTo(email.syncId, at: start.add(const Duration(minutes: 80)));
+      final later = await phoneChanges.switchTo(
+        email.syncId,
+        at: start.add(const Duration(minutes: 80)),
+      );
       await phoneBridge.receive(const SnapshotRequest());
       await deliverToWatch();
       expect((await changes.changeById(callChange.syncId))!.deletedAt, isNull);
@@ -1452,7 +1461,10 @@ void main() {
       final dropped = (await changes.changeById(callChange.syncId))!;
       expect(dropped.deletedAt, isNotNull);
       expect(dropped.dirty, isFalse);
-      expect([for (final c in await changes.loadChanges()) c.syncId], [later.syncId, emailChange.syncId]);
+      expect(
+        [for (final c in await changes.loadChanges()) c.syncId],
+        [later.syncId, emailChange.syncId],
+      );
     });
 
     test('a boundary the watch still has parked survives a snapshot that lacks it', () async {
@@ -1485,6 +1497,226 @@ void main() {
 
       expect(adopted, isFalse);
       expect((await phoneChanges.changeById(emailChange.syncId))!.deletedAt, isNull);
+    });
+
+    test('a start the phone has no room for goes back to where the phone has it', () async {
+      final wanted = start.add(const Duration(minutes: 40));
+      await watch.requestRetime(changeSyncId: callChange.syncId, at: wanted);
+      expect((await changes.changeById(callChange.syncId))!.changedAt, wanted);
+      for (final around in [-30, 30]) {
+        await phoneChanges.switchTo(
+          email.syncId,
+          at: callChange.changedAt.add(Duration(seconds: around)),
+        );
+      }
+
+      await deliverToPhone();
+      await deliverToWatch();
+
+      expect((await changes.changeById(callChange.syncId))!.changedAt, callChange.changedAt);
+    });
+
+    test('an activity the phone does not know is taken back off the block', () async {
+      final own = await activities.createActivity(name: 'Walk', color: '#4F8FEE');
+      await watch.requestAssign(changeSyncId: callChange.syncId, activityId: own.syncId);
+
+      await deliverToPhone();
+      await deliverToWatch();
+
+      expect(await changes.activityIdsForChange(callChange.syncId), [call.syncId]);
+    });
+
+    group('pausing', () {
+      Future<List<Block>> waitingOnWatch() async => pausedBlocks(await watchBlocks());
+
+      Future<List<BookmarkSnapshot>> snapshotsFromPhone() async {
+        phoneBridge.sent.clear();
+        await phoneBridge.receive(const SnapshotRequest());
+        final snapshots = phoneBridge.sent.whereType<BookmarkSnapshot>().toList();
+        phoneBridge.sent.clear();
+        return snapshots;
+      }
+
+      Future<void> updateWatch() async {
+        for (final snapshot in await snapshotsFromPhone()) {
+          await bridge.receive(snapshot);
+        }
+      }
+
+      test(
+        'a pause on the watch pauses the block on the phone, which never used start now',
+        () async {
+          expect([
+            for (final a in await phoneActivities.loadActivities()) a.syncId,
+          ], isNot(contains(kUnsortedActivityId)));
+
+          await watch.requestInterrupt();
+          await deliverToPhone();
+
+          expect((await phoneChanges.loadPausedBlocks()).single.change.syncId, callChange.syncId);
+          final current = (await phoneChanges.currentChange())!;
+          expect(await phoneChanges.activityIdsForChange(current.syncId), [kUnsortedActivityId]);
+          expect((await waitingOnWatch()).single.change.syncId, callChange.syncId);
+        },
+      );
+
+      test('a Back on the watch brings the note, the minutes and the alarm to the phone', () async {
+        await phoneChanges.setComment(callChange.syncId, 'vendor');
+        final planned = DateTime.fromMillisecondsSinceEpoch(
+          DateTime.now().add(const Duration(minutes: 30)).millisecondsSinceEpoch,
+        );
+        await phoneChanges.setPlannedEnd(callChange.syncId, planned);
+        await updateWatch();
+        await watch.requestInterrupt();
+        final interruption = bridge.sent.whereType<SwitchRequest>().single;
+        await deliverToPhone();
+
+        await watch.requestBringBack((await waitingOnWatch()).single);
+        final relayed = bridge.sent.whereType<SwitchRequest>().single;
+        await deliverToPhone();
+
+        final millis = interruption.at.millisecondsSinceEpoch;
+        final left = planned.difference(DateTime.fromMillisecondsSinceEpoch(millis));
+        expect(relayed.resumes, callChange.syncId);
+        expect(relayed.plannedEnd, relayed.at.add(left));
+        expect(relayed.alarmTitle, 'Call · planned time is up');
+        expect(relayed.alarmBody, planAlertBody(relayed.plannedEnd!));
+
+        final current = (await phoneChanges.currentChange())!;
+        expect(current.syncId, relayed.changeSyncId);
+        expect(current.comment, 'vendor');
+        expect(
+          current.plannedEnd!.millisecondsSinceEpoch,
+          relayed.plannedEnd!.millisecondsSinceEpoch,
+        );
+        expect(await phoneChanges.loadPausedBlocks(), isEmpty);
+        expect(await waitingOnWatch(), isEmpty);
+      });
+
+      test('a pause and a Back on the phone reach the watch', () async {
+        await phoneActivities.ensureUnsorted();
+        await phoneChanges.switchTo(
+          kUnsortedActivityId,
+          at: start.add(const Duration(minutes: 60)),
+          pauses: true,
+        );
+        await updateWatch();
+        expect((await waitingOnWatch()).single.change.syncId, callChange.syncId);
+
+        await phoneChanges.switchTo(
+          call.syncId,
+          at: start.add(const Duration(minutes: 70)),
+          bringsBack: BroughtBack(changeId: callChange.syncId),
+        );
+        await updateWatch();
+
+        expect(await waitingOnWatch(), isEmpty);
+      });
+
+      test('an old snapshot does not undo a pause made on the watch', () async {
+        final old = await snapshotsFromPhone();
+        await watch.requestInterrupt();
+        final interruption = (await changes.currentChange())!;
+
+        for (final snapshot in old) {
+          await bridge.receive(snapshot);
+        }
+
+        expect((await waitingOnWatch()).single.change.syncId, callChange.syncId);
+        expect((await changes.currentChange())!.syncId, interruption.syncId);
+      });
+
+      test('✕ on the phone reaches a watch that has switched since', () async {
+        await watch.requestInterrupt();
+        await deliverToPhone();
+        await phoneChanges.setPaused(callChange.syncId, false);
+        final snapshot = (await snapshotsFromPhone()).last;
+        await watch.requestSwitch(email.syncId);
+
+        await bridge.receive(snapshot);
+
+        expect(await waitingOnWatch(), isEmpty);
+      });
+
+      test('a snapshot without the new keys does not undo it either', () async {
+        await watch.requestInterrupt();
+        await deliverToPhone();
+
+        final payload = (await snapshotsFromPhone()).last.toPayload()
+          ..remove('paused')
+          ..remove('pausedComplete')
+          ..remove('acceptsPause');
+        await bridge.receive(BookmarkSnapshot.fromPayload(payload));
+
+        expect((await waitingOnWatch()).single.change.syncId, callChange.syncId);
+      });
+
+      test('a list cut at 20 still clears a row removed on the phone, and no older one', () async {
+        for (var i = 0; i < 20; i++) {
+          await phoneChanges.switchTo(
+            i.isEven ? email.syncId : call.syncId,
+            at: start.add(Duration(minutes: 60 + i)),
+            pauses: true,
+          );
+        }
+        await updateWatch();
+        final all = [for (final block in await waitingOnWatch()) block.change.syncId];
+        expect(all, hasLength(20));
+
+        // One more pushes the oldest off the list the phone sends.
+        await phoneChanges.switchTo(
+          email.syncId,
+          at: start.add(const Duration(minutes: 90)),
+          pauses: true,
+        );
+        await phoneChanges.switchTo(
+          call.syncId,
+          at: start.add(const Duration(minutes: 91)),
+          pauses: true,
+        );
+        await phoneChanges.setPaused(all[5], false);
+        final snapshot = (await snapshotsFromPhone()).last;
+        expect(snapshot.paused, hasLength(20));
+        expect(snapshot.pausedComplete, isFalse);
+        expect([for (final p in snapshot.paused!) p.block.changeId], isNot(contains(all.last)));
+        await bridge.receive(snapshot);
+
+        final left = [for (final block in await waitingOnWatch()) block.change.syncId];
+        expect(left, isNot(contains(all[5])));
+        expect(left, contains(all.last));
+        expect(left, hasLength(21));
+      });
+
+      test(
+        'an interruption merged away on the phone long ago gives the watch its minutes',
+        () async {
+          await phoneChanges.setPlannedEnd(
+            callChange.syncId,
+            start.add(const Duration(minutes: 90)),
+          );
+          final interruption = await phoneChanges.switchTo(
+            email.syncId,
+            at: start.add(const Duration(minutes: 60)),
+            pauses: true,
+          );
+          await phoneChanges.switchTo(email.syncId, at: start.add(const Duration(minutes: 70)));
+          await updateWatch();
+          expect(timeLeftOf((await waitingOnWatch()).single), const Duration(minutes: 30));
+
+          await phoneChanges.deleteChange(interruption.syncId);
+          // Enough newer blocks that the recent list no longer reaches back there.
+          for (var i = 0; i < 12; i++) {
+            final later = await phoneChanges.switchTo(
+              email.syncId,
+              at: start.add(Duration(minutes: 100 + i)),
+            );
+            await phoneChanges.setComment(later.syncId, 'note $i');
+          }
+          await updateWatch();
+
+          expect(timeLeftOf((await waitingOnWatch()).single), const Duration(minutes: 20));
+        },
+      );
     });
   });
 }

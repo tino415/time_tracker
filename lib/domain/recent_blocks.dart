@@ -4,15 +4,18 @@ import 'unsorted.dart';
 /// The blocks the watch offers to go back to: newest first, each activity and
 /// note pair once, and the running block last, where restarting it is in reach
 /// without being the first row. "start now" covers Unnamed, and the watch
-/// cannot start a set, so neither is listed.
-List<Block> recentBlocks(List<Block> newestFirst, {int limit = 10}) {
+/// cannot start a set, so neither is listed. Nor is anything with the activity
+/// and note of a [paused] block, which has a row of its own above these.
+List<Block> recentBlocks(List<Block> newestFirst, {List<Block> paused = const [], int limit = 10}) {
   if (newestFirst.isEmpty || limit <= 0) return const [];
 
   final running = newestFirst.first;
-  final runningListed = running.isOpen && _canResume(running);
+  final waiting = {for (final block in paused.where(_canResume)) _pairOf(block)};
+  final runningListed =
+      running.isOpen && _canResume(running) && !waiting.contains(_pairOf(running));
   final finished = running.isOpen ? newestFirst.skip(1) : newestFirst;
 
-  final seen = <(String, String)>{if (runningListed) _pairOf(running)};
+  final seen = {...waiting, if (runningListed) _pairOf(running)};
   final listed = <Block>[];
   final room = runningListed ? limit - 1 : limit;
   for (final block in finished) {

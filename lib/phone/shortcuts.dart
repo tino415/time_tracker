@@ -9,6 +9,7 @@ import '../data/manual_sync.dart';
 import '../data/providers.dart';
 import '../data/sync_service.dart';
 import '../data/tracker_controller.dart';
+import '../domain/paused.dart';
 import 'phone_app.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/now_screen.dart';
@@ -70,6 +71,8 @@ enum ShortcutAction {
   goReports,
   goActivities,
   startUnnamed,
+  interrupt,
+  bringBackNewest,
   focusSearch,
   syncNow,
   syncSetup,
@@ -214,6 +217,18 @@ const shortcutBindings = <ShortcutBinding>[
     action: ShortcutAction.startUnnamed,
   ),
   ShortcutBinding(
+    key: PhysicalKeyboardKey.keyI,
+    label: 'i',
+    what: 'Interrupted: pause the running block',
+    action: ShortcutAction.interrupt,
+  ),
+  ShortcutBinding(
+    key: PhysicalKeyboardKey.keyB,
+    label: 'b',
+    what: 'Back to the newest paused block',
+    action: ShortcutAction.bringBackNewest,
+  ),
+  ShortcutBinding(
     key: PhysicalKeyboardKey.keyS,
     shift: true,
     label: 'S',
@@ -348,6 +363,16 @@ const shortcutCommands = <ShortcutCommand>[
     keywords: 'new now unsorted',
   ),
   ShortcutCommand(
+    action: ShortcutAction.interrupt,
+    label: 'Interrupted: pause the running block',
+    keywords: 'wait hold interruption',
+  ),
+  ShortcutCommand(
+    action: ShortcutAction.bringBackNewest,
+    label: 'Back to the newest paused block',
+    keywords: 'resume continue return',
+  ),
+  ShortcutCommand(
     action: ShortcutAction.focusSearch,
     label: 'Search, or paste a task id',
     keywords: 'find external',
@@ -396,6 +421,9 @@ const shortcutCommands = <ShortcutCommand>[
   ),
   ShortcutCommand(action: ShortcutAction.showHelp, label: 'Keyboard shortcuts', keywords: 'keys ?'),
 ];
+
+/// A held key repeats, and each repeat of these would act on another block.
+const _oncePerPress = {ShortcutAction.interrupt, ShortcutAction.bringBackNewest};
 
 // `/` on its own is deliberately unbound. It means "search" nearly everywhere,
 // and there is no search here yet — binding it to something that is not one
@@ -592,6 +620,9 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
       if (b.key != position || b.shift != shift) continue;
       if (b.only != null && b.only != screen) continue;
       if (b.available?.call(ref) == false) continue;
+      if (event is KeyRepeatEvent && _oncePerPress.contains(b.action)) {
+        return KeyEventResult.handled;
+      }
       _run(b.action);
       return KeyEventResult.handled;
     }
@@ -634,6 +665,18 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
 
       case ShortcutAction.startUnnamed:
         ref.read(trackerControllerProvider).startUnsorted();
+
+      case ShortcutAction.interrupt:
+        if (ref.read(currentBlockProvider)?.activities.isNotEmpty ?? false) {
+          ref.read(trackerControllerProvider).interrupt();
+        }
+
+      case ShortcutAction.bringBackNewest:
+        {
+          final newest = pausedBlocks(ref.read(blocksProvider)).firstOrNull;
+          if (newest == null) return;
+          ref.read(trackerControllerProvider).bringBack(newest);
+        }
 
       case ShortcutAction.focusSearch:
         ref.read(tabProvider.notifier).state = nowTab;

@@ -203,6 +203,15 @@ try {
   const dropped = await pushC1({ version: 3, plannedEnd: null });
   check('an explicit null drops the plan', dropped?.plannedEnd === null, String(dropped?.plannedEnd));
 
+  check('a change nobody paused does not name the mark', !('paused' in dropped), JSON.stringify(dropped));
+  const paused = await pushC1({ version: 4, paused: true });
+  check('the mark survives', paused?.paused === true, String(paused?.paused));
+  const renoted = await pushC1({ version: 5, comment: 'renoted' });
+  check('an edit that does not name the mark keeps it', renoted?.paused === true, String(renoted?.paused));
+  check('and its note takes effect', renoted?.comment === 'renoted', renoted?.comment);
+  const resumed = await pushC1({ version: 6, paused: false });
+  check('a false takes the mark off', resumed?.paused === false, String(resumed?.paused));
+
   // --- tombstones ----------------------------------------------------------
   body = await (await sync({ cursor: null, activities: [activity('gone', 'Gone', 2, { deletedAt: start })] })).json();
   const tombstone = (body.activities ?? []).find((a) => a.syncId === 'gone');

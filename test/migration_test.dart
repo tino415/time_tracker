@@ -10,6 +10,7 @@
 //             there to receive.
 //   v4 -> v5  activities.aliases, the extra words an activity is searched by.
 //   v5 -> v6  activity_changes.planned_end, when a block should be done.
+//   v6 -> v7  activity_changes.paused, whether a block waits to be brought back.
 
 import 'dart:io';
 
@@ -70,16 +71,25 @@ File _writeV1(Directory dir, DateTime at) {
   return file;
 }
 
-/// Lets drift bring [file] up to date, then takes away what v6 added.
-Future<void> _upgradeToV5(File file) async {
+/// Lets drift bring [file] up to date, then takes away what v7 added.
+Future<void> _upgradeToV6(File file) async {
   final latest = AppDatabase.forTesting(NativeDatabase(file));
   await latest.select(latest.activityChanges).get();
   await latest.close();
 
-  final v5 = sqlite3.open(file.path);
-  v5.execute('ALTER TABLE activity_changes DROP COLUMN planned_end');
-  v5.execute('PRAGMA user_version = 5');
-  v5.close();
+  _alter(file, 'ALTER TABLE activity_changes DROP COLUMN paused', toVersion: 6);
+}
+
+Future<void> _upgradeToV5(File file) async {
+  await _upgradeToV6(file);
+  _alter(file, 'ALTER TABLE activity_changes DROP COLUMN planned_end', toVersion: 5);
+}
+
+void _alter(File file, String statement, {required int toVersion}) {
+  final raw = sqlite3.open(file.path);
+  raw.execute(statement);
+  raw.execute('PRAGMA user_version = $toVersion');
+  raw.close();
 }
 
 void main() {
@@ -168,5 +178,23 @@ void main() {
         .update(db.activityChanges)
         .write(ActivityChangesCompanion(plannedEnd: Value(plannedEnd)));
     expect((await db.select(db.activityChanges).getSingle()).plannedEnd, plannedEnd);
+  });
+
+  test('v6 -> v7 adds the paused mark and reads everything from the server again', () async {
+    final file = _writeV1(dir, DateTime(2026, 1, 5, 9));
+    await _upgradeToV6(file);
+    final v6 = sqlite3.open(file.path);
+    v6.execute("INSERT INTO sync_meta (key, value) VALUES ('cursor', '42'), ('token', 'secret')");
+    v6.close();
+
+    final db = AppDatabase.forTesting(NativeDatabase(file));
+    addTearDown(db.close);
+
+    expect((await db.select(db.activityChanges).getSingle()).paused, isNull);
+    final meta = await db.select(db.syncMeta).get();
+    expect({for (final row in meta) row.key: row.value}, {'token': 'secret'});
+
+    await db.update(db.activityChanges).write(const ActivityChangesCompanion(paused: Value(true)));
+    expect((await db.select(db.activityChanges).getSingle()).paused, isTrue);
   });
 }

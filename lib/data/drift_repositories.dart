@@ -354,9 +354,8 @@ class DriftChangeRepository implements ChangeRepository {
       // about a boundary already on the record. A relay must not be able to
       // reorder two blocks.
       //
-      // The gap that opens when the two devices clamp differently is closed the
-      // way it already was: the phone's next snapshot carries its own answer and
-      // applyPeerBlock re-points the watch onto it.
+      // The gap that opens when the two devices clamp differently is closed by
+      // the phone's next snapshot, which carries its own answer.
       final ascending = (await loadChanges()).reversed.toList();
       final i = ascending.indexWhere((c) => c.syncId == changeSyncId);
       if (i < 0) return false;
@@ -366,9 +365,7 @@ class DriftChangeRepository implements ChangeRepository {
         next: i + 1 < ascending.length ? ascending[i + 1].changedAt : null,
         notAfter: (clock ?? DateTime.now)(),
       );
-      // No instant this boundary could legally occupy — refuse outright rather
-      // than take the version without the value it stands for.
-      if (target == null) return false;
+      if (target == null) return _keepOwnAnswerOver(version, changeSyncId);
 
       await (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
         ActivityChangesCompanion(
@@ -394,7 +391,7 @@ class DriftChangeRepository implements ChangeRepository {
       final activity = await (_db.select(
         _db.activities,
       )..where((t) => t.syncId.equals(activityId))).getSingleOrNull();
-      if (activity == null) return false;
+      if (activity == null) return _keepOwnAnswerOver(version, changeSyncId);
 
       await (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
         ActivityChangesCompanion(version: Value(version), dirty: _unpushed),
@@ -416,6 +413,16 @@ class DriftChangeRepository implements ChangeRepository {
     });
   }
 
+  /// A correction newer than this device's row that cannot be applied here. The
+  /// sender holds it and takes nothing older, so the row as it is here has to
+  /// become the newer one for the two to agree again.
+  Future<bool> _keepOwnAnswerOver(int refusedVersion, String changeSyncId) async {
+    await (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
+      ActivityChangesCompanion(version: Value(refusedVersion + 1), dirty: _unpushed),
+    );
+    return false;
+  }
+
   /// The rule `SyncStore` applies to a pulled row, applied to a relayed one.
   bool _adopts(ActivityChange local, int incomingVersion) =>
       decideIncoming(
@@ -432,12 +439,25 @@ class DriftChangeRepository implements ChangeRepository {
   static const _unpushed = Value(true);
 
   @override
-  Future<ActivityChange> switchTo(String activityId, {DateTime? at}) async {
+  Future<ActivityChange> switchTo(
+    String activityId, {
+    DateTime? at,
+    bool pauses = false,
+    BroughtBack? bringsBack,
+  }) async {
     return _db.transaction(() async {
+      final when = at ?? DateTime.now();
+      if (pauses) await _pauseTheBlockClosedAt(when);
+      if (bringsBack != null) await _endPause(bringsBack.changeId);
       final change = await _db
           .into(_db.activityChanges)
           .insertReturning(
-            ActivityChangesCompanion.insert(syncId: _uuid.v4(), changedAt: at ?? DateTime.now()),
+            ActivityChangesCompanion.insert(
+              syncId: _uuid.v4(),
+              changedAt: when,
+              comment: Value(bringsBack?.comment),
+              plannedEnd: Value(bringsBack?.plannedEnd),
+            ),
           );
       await _db
           .into(_db.activityChangeActivities)
@@ -451,25 +471,106 @@ class DriftChangeRepository implements ChangeRepository {
     });
   }
 
+  Future<void> _pauseTheBlockClosedAt(DateTime at) async {
+    final closed =
+        await (_db.select(_db.activityChanges)
+              ..where(
+                (t) =>
+                    t.deletedAt.isNull() &
+                    t.changedAt.isSmallerOrEqualValue(at.millisecondsSinceEpoch),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.changedAt), (t) => OrderingTerm.desc(t.syncId)])
+              ..limit(1))
+            .getSingleOrNull();
+    if (closed == null || closed.paused == true) return;
+    await setPaused(closed.syncId, true);
+  }
+
+  Future<void> _endPause(String changeId) async {
+    final change = await changeById(changeId);
+    if (change?.paused == true) await setPaused(changeId, false);
+  }
+
+  /// Runs [delete], then takes the mark off the block that runs again if the
+  /// deleted boundary was the one that had closed it.
+  Future<void> _deleteBoundary(String changeId, Future<void> Function() delete) async {
+    final wasRunning = (await currentChange())?.syncId == changeId;
+    await delete();
+    if (!wasRunning) return;
+    final runsAgain = await currentChange();
+    if (runsAgain != null) await _endPause(runsAgain.syncId);
+  }
+
   @override
-  Future<void> applyPeerBlock({
+  Future<void> setPaused(String changeId, bool paused) =>
+      _bump(changeId, ActivityChangesCompanion(paused: Value(paused)));
+
+  @override
+  Future<void> dropPausesThePeerLacks(Iterable<String> changeIds) async {
+    await (_db.update(_db.activityChanges)..where((t) => t.syncId.isIn(changeIds))).write(
+      const ActivityChangesCompanion(paused: Value(null)),
+    );
+  }
+
+  @override
+  Future<List<PausedChange>> loadPausedBlocks() async {
+    final marked =
+        await (_db.select(_db.activityChanges)
+              ..where((t) => t.deletedAt.isNull() & t.paused.equals(true))
+              ..orderBy([
+                (t) => OrderingTerm.desc(t.changedAt),
+                (t) => OrderingTerm.desc(t.syncId),
+              ]))
+            .get();
+    return [for (final change in marked) ?await _withTheChangeThatClosed(change)];
+  }
+
+  Future<PausedChange?> _withTheChangeThatClosed(ActivityChange change) async {
+    final startedAt = change.changedAt.millisecondsSinceEpoch;
+    final closedBy =
+        await (_db.select(_db.activityChanges)
+              ..where(
+                (t) =>
+                    t.deletedAt.isNull() &
+                    (t.changedAt.isBiggerThanValue(startedAt) |
+                        (t.changedAt.equals(startedAt) &
+                            t.syncId.isBiggerThanValue(change.syncId))),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.changedAt), (t) => OrderingTerm.asc(t.syncId)])
+              ..limit(1))
+            .getSingleOrNull();
+    if (closedBy == null) return null;
+    return (
+      change: change,
+      activityIds: await activityIdsForChange(change.syncId),
+      closedBy: closedBy,
+      closedByActivityIds: await activityIdsForChange(closedBy.syncId),
+    );
+  }
+
+  @override
+  Future<bool> applyPeerBlock({
     required String changeSyncId,
     required List<String> activityIds,
     required DateTime at,
     required int? version,
     required String? comment,
-  }) async {
-    await _db.transaction(() async {
+    PeerPlan? plan,
+    bool? paused,
+  }) {
+    return _db.transaction(() async {
       // Every activity must exist locally or a join row would break its foreign
       // key. The snapshot carries the activities whole, so the caller has
       // already ensured them — this is the guard for a malformed peer.
       final wanted = activityIds.toSet();
-      final known = await (_db.select(
-        _db.activities,
-      )..where((t) => t.syncId.isIn(wanted))).get();
-      if (known.length != wanted.length) return;
+      final known = await (_db.select(_db.activities)..where((t) => t.syncId.isIn(wanted))).get();
+      if (known.length != wanted.length) return false;
 
       final existing = await changeById(changeSyncId);
+      if (existing != null && version != null && version < existing.version) return false;
+
+      final plannedEnd = plan == null ? const Value<DateTime?>.absent() : Value(plan.end);
+      final mark = paused == null ? const Value<bool?>.absent() : Value<bool?>(paused);
 
       // The sender's number, not a bump, and not dirty: adopting a peer's state
       // is not a local edit, same rule as SyncStore. Taking the number is what
@@ -485,14 +586,13 @@ class DriftChangeRepository implements ChangeRepository {
                 syncId: changeSyncId,
                 changedAt: at,
                 comment: Value(comment),
+                plannedEnd: plannedEnd,
+                paused: mark,
                 version: version == null ? const Value.absent() : Value(version),
                 dirty: const Value(false),
               ),
             );
       } else {
-        // Only upwards. A snapshot that crossed with a local correction is
-        // behind it, and lowering the version here would drop that correction's
-        // rank before it has been relayed.
         final ahead = version != null && version > existing.version ? version : null;
         // A deleted boundary the peer still has live at the delete's version or
         // later: it refused the delete, or never had it. A snapshot built before
@@ -501,6 +601,8 @@ class DriftChangeRepository implements ChangeRepository {
             existing.deletedAt != null && version != null && version >= existing.version;
         if (existing.changedAt != at ||
             existing.comment != comment ||
+            (plan != null && existing.plannedEnd != plan.end) ||
+            (paused != null && existing.paused != paused) ||
             ahead != null ||
             revived) {
           await (_db.update(
@@ -509,6 +611,8 @@ class DriftChangeRepository implements ChangeRepository {
             ActivityChangesCompanion(
               changedAt: Value(at),
               comment: Value(comment),
+              plannedEnd: plannedEnd,
+              paused: mark,
               version: ahead == null ? const Value.absent() : Value(ahead),
               deletedAt: revived ? const Value(null) : const Value.absent(),
             ),
@@ -518,7 +622,7 @@ class DriftChangeRepository implements ChangeRepository {
 
       // A set the peer could not name, its activities deleted there, says
       // nothing about what this device knows the block tracked.
-      if (wanted.isEmpty) return;
+      if (wanted.isEmpty) return true;
 
       final links = await (_db.select(
         _db.activityChangeActivities,
@@ -526,7 +630,7 @@ class DriftChangeRepository implements ChangeRepository {
       // Only rewrite when the set actually differs, so re-applying an unchanged
       // snapshot does not churn the join table on every push.
       final linked = {for (final l in links) l.activityId};
-      if (linked.length == wanted.length && linked.containsAll(wanted)) return;
+      if (linked.length == wanted.length && linked.containsAll(wanted)) return true;
 
       await (_db.delete(
         _db.activityChangeActivities,
@@ -541,6 +645,7 @@ class DriftChangeRepository implements ChangeRepository {
               ),
             );
       }
+      return true;
     });
   }
 
@@ -556,7 +661,9 @@ class DriftChangeRepository implements ChangeRepository {
               t.changedAt.isBetweenValues(from.millisecondsSinceEpoch, to.millisecondsSinceEpoch) &
               t.syncId.isNotIn(keep),
         ))
-        .write(ActivityChangesCompanion(deletedAt: Value(DateTime.now()), dirty: const Value(false)));
+        .write(
+          ActivityChangesCompanion(deletedAt: Value(DateTime.now()), dirty: const Value(false)),
+        );
   }
 
   @override
@@ -565,6 +672,9 @@ class DriftChangeRepository implements ChangeRepository {
     required String activityId,
     required DateTime at,
     String? comment,
+    bool pauses = false,
+    String? resumes,
+    DateTime? plannedEnd,
   }) async {
     return _db.transaction(() async {
       final existing = await (_db.select(
@@ -581,6 +691,8 @@ class DriftChangeRepository implements ChangeRepository {
       )..where((t) => t.syncId.equals(activityId))).getSingleOrNull();
       if (activity == null) return false;
 
+      if (pauses) await _pauseTheBlockClosedAt(at);
+      if (resumes != null) await _endPause(resumes);
       await _db
           .into(_db.activityChanges)
           .insert(
@@ -588,6 +700,7 @@ class DriftChangeRepository implements ChangeRepository {
               syncId: changeSyncId,
               changedAt: at,
               comment: Value(comment),
+              plannedEnd: Value(plannedEnd),
             ),
           );
       await _db
@@ -613,13 +726,16 @@ class DriftChangeRepository implements ChangeRepository {
       // The earliest boundary opens recorded history: there is nothing before it
       // to merge into, the same refusal as TrackerController.mergeIntoPrevious.
       final ascending = (await loadChanges()).reversed.toList();
-      if (ascending.first.syncId == changeSyncId) return false;
+      if (ascending.first.syncId == changeSyncId) return _keepOwnAnswerOver(version, changeSyncId);
 
-      await (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
-        ActivityChangesCompanion(
-          deletedAt: Value(DateTime.now()),
-          version: Value(version),
-          dirty: _unpushed,
+      await _deleteBoundary(
+        changeSyncId,
+        () => (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
+          ActivityChangesCompanion(
+            deletedAt: Value(DateTime.now()),
+            version: Value(version),
+            dirty: _unpushed,
+          ),
         ),
       );
       return true;
@@ -751,8 +867,12 @@ class DriftChangeRepository implements ChangeRepository {
       _bump(changeId, ActivityChangesCompanion(changedAt: Value(at)));
 
   @override
-  Future<void> deleteChange(String id) =>
-      _bump(id, ActivityChangesCompanion(deletedAt: Value(DateTime.now())));
+  Future<void> deleteChange(String id) => _db.transaction(
+    () => _deleteBoundary(
+      id,
+      () => _bump(id, ActivityChangesCompanion(deletedAt: Value(DateTime.now()))),
+    ),
+  );
 
   @override
   Future<List<String>> activityIdsForChange(String changeId) async {

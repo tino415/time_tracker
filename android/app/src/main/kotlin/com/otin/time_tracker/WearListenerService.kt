@@ -19,9 +19,10 @@ import java.io.File
  * gets background delivery of bookmark snapshots too.
  *
  * Deliberately thin: park the bytes and return, or — for a `snapshot_request` —
- * answer straight from [CurrentStateCache]. Either way there is no Flutter
- * engine to hand the message to and no Drift connection to apply it with, and
- * every decision that could live in Dart does.
+ * answer straight from [CurrentStateCache]. The one thing done on the spot is
+ * [PlanAlarm], which would otherwise ring late or never. Either way there is no
+ * Flutter engine to hand the message to and no Drift connection to apply it
+ * with, and every decision that could live in Dart does.
  */
 // A factory rather than a client because a Service has no Context until the
 // system attaches one, and open only so a test subclass can hand its own
@@ -35,6 +36,21 @@ open class WearListenerService(
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path != WearBridge.PATH) return
 
+        val raw = String(event.data, Charsets.UTF_8)
+        val envelope = try {
+            JSONObject(raw)
+        } catch (_: Throwable) {
+            null
+        }
+
+        // Before the engine check: an engine in the background does not follow
+        // the running block, so it would not move the alarm either.
+        try {
+            envelope?.let(::moveAlarm)
+        } catch (t: Throwable) {
+            Log.w(TAG, "moving the alarm failed: ${t.message}")
+        }
+
         // A live engine's own listener already has this one. Queueing it anyway
         // would replay it at the next start; that is harmless for a `switch`
         // (applying it is idempotent on its syncId) but pointless, and for a
@@ -42,13 +58,6 @@ open class WearListenerService(
         // Losing the race — the engine dying right here — just drops the
         // message, which is the behaviour without this service at all.
         if (WearBridge.isEngineListening) return
-
-        val raw = String(event.data, Charsets.UTF_8)
-        val type = try {
-            JSONObject(raw).optString("type")
-        } catch (_: Throwable) {
-            null
-        }
 
         // A `snapshot_request` is answered rather than queued: WearQueue already
         // refuses to hold one (a fresh request supersedes it the moment the
@@ -61,7 +70,7 @@ open class WearListenerService(
         // Everything else — `switch`, `assign`, `retime`, a `bookmarks` push
         // from the other side — has no cache to answer from and is still
         // queued, same as before.
-        if (type == "snapshot_request") {
+        if (envelope?.optString("type") == "snapshot_request") {
             val cached = CurrentStateCache.read(File(filesDir, CurrentStateCache.FILE_NAME))
             if (cached != null) replyWithCachedSnapshot(event.sourceNodeId, cached)
             return
@@ -73,6 +82,26 @@ open class WearListenerService(
         } catch (t: Throwable) {
             Log.w(TAG, "queueing inbound wear message failed: ${t.message}")
         }
+    }
+
+    /** The part of a tap on the watch that cannot wait until the app opens. */
+    private fun moveAlarm(envelope: JSONObject) {
+        val payload = envelope.optJSONObject("payload") ?: return
+        when (envelope.optString("type")) {
+            "switch" -> plannedBlockIn(payload)?.let { PlanAlarm(this).armIfNewest(it) }
+            "merge" -> PlanAlarm(this).disarm(payload.optString("changeSyncId"))
+        }
+    }
+
+    private fun plannedBlockIn(switch: JSONObject): PlanAlarm.Plan? {
+        if (switch.isNull("plannedEnd") || switch.isNull("alarmTitle")) return null
+        return PlanAlarm.Plan(
+            changeId = switch.optString("changeSyncId"),
+            startedAt = switch.optLong("at"),
+            endsAt = switch.optLong("plannedEnd"),
+            title = switch.optString("alarmTitle"),
+            body = switch.optString("alarmBody"),
+        )
     }
 
     private fun replyWithCachedSnapshot(sourceNodeId: String, payload: JSONObject) {

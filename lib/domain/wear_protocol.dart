@@ -133,12 +133,18 @@ class CurrentBlock {
     required this.activity,
     this.version,
     this.comment,
+    this.plannedEnd,
+    this.namesPlan = true,
   });
 
   final String changeId;
   final DateTime startedAt;
   final WearActivity activity;
   final String? comment;
+  final DateTime? plannedEnd;
+
+  /// False from a sender too old to say, whose block may well have a plan.
+  final bool namesPlan;
 
   /// The sender's version of this change row, so the receiver's copy lands on
   /// the sender's counter instead of the column default. Two devices can only
@@ -156,6 +162,7 @@ class CurrentBlock {
     'activity': activity.toPayload(),
     'version': version,
     'comment': comment,
+    if (namesPlan) 'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
   };
 
   static CurrentBlock? fromPayload(Object? raw) {
@@ -173,6 +180,8 @@ class CurrentBlock {
       activity: activity,
       version: version is int ? version : null,
       comment: comment is String ? comment : null,
+      plannedEnd: _instant(raw['plannedEnd']),
+      namesPlan: raw.containsKey('plannedEnd'),
     );
   }
 }
@@ -225,6 +234,37 @@ class PastBlock {
   }
 }
 
+/// A block that waits to be brought back, with its plan and the block that
+/// closed it: the end is what the minutes left are counted from, and the watch
+/// derives it from the next boundary like every other end.
+class WearPausedBlock {
+  const WearPausedBlock({required this.block, required this.closedBy, this.plannedEnd});
+
+  final PastBlock block;
+  final PastBlock closedBy;
+  final DateTime? plannedEnd;
+
+  Map<String, Object?> toPayload() => {
+    'block': block.toPayload(),
+    'closedBy': closedBy.toPayload(),
+    'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
+  };
+
+  static WearPausedBlock? fromPayload(Object? raw) {
+    if (raw is! Map) return null;
+    final block = PastBlock.fromPayload(raw['block']);
+    final closedBy = PastBlock.fromPayload(raw['closedBy']);
+    if (block == null || closedBy == null) return null;
+    return WearPausedBlock(
+      block: block,
+      closedBy: closedBy,
+      plannedEnd: _instant(raw['plannedEnd']),
+    );
+  }
+}
+
+DateTime? _instant(Object? raw) => raw is int ? DateTime.fromMillisecondsSinceEpoch(raw) : null;
+
 /// Phone → watch: the whole bookmarked set, plus what is tracking right now.
 ///
 /// A full snapshot rather than a diff: the set is small, and it means a watch
@@ -236,6 +276,9 @@ class BookmarkSnapshot extends WearMessage {
     this.current,
     this.past = const [],
     this.acceptsMerge = false,
+    this.acceptsPause = false,
+    this.paused,
+    this.pausedComplete = true,
     this.credentialVersion = 0,
   });
 
@@ -254,6 +297,17 @@ class BookmarkSnapshot extends WearMessage {
   /// Whether the sender adopts a [MergeRequest].
   final bool acceptsMerge;
 
+  /// Whether the sender knows [SwitchRequest.pauses] and [SwitchRequest.resumes].
+  final bool acceptsPause;
+
+  /// The blocks that wait, newest first, or null from a sender that does not
+  /// know them, which is not the same as nothing waiting.
+  final List<WearPausedBlock>? paused;
+
+  /// False when [paused] was cut, so a block older than its last entry may wait
+  /// without being in it.
+  final bool pausedComplete;
+
   /// How many times the sender's account has been granted or revoked — the
   /// number only, never the token.
   ///
@@ -271,6 +325,25 @@ class BookmarkSnapshot extends WearMessage {
   /// nothing else: no token, and no hint of one.
   final int credentialVersion;
 
+  /// Whether a block that started at [startedAt] and is not in [paused] is
+  /// known not to wait.
+  bool listsPausesBackTo(DateTime startedAt) {
+    final listed = paused;
+    if (listed == null) return false;
+    if (pausedComplete) return true;
+    return listed.isNotEmpty && startedAt.isAfter(listed.last.block.startedAt);
+  }
+
+  /// Every block the sender names here, wherever in the snapshot it stands.
+  Set<String> get changeIds => {
+    ?current?.changeId,
+    for (final block in past) block.changeId,
+    for (final waiting in paused ?? const <WearPausedBlock>[]) ...[
+      waiting.block.changeId,
+      waiting.closedBy.changeId,
+    ],
+  };
+
   @override
   String get type => kind;
 
@@ -280,6 +353,9 @@ class BookmarkSnapshot extends WearMessage {
     'current': current?.toPayload(),
     'past': [for (final b in past) b.toPayload()],
     'acceptsMerge': acceptsMerge,
+    'acceptsPause': acceptsPause,
+    if (paused case final paused?) 'paused': [for (final p in paused) p.toPayload()],
+    'pausedComplete': pausedComplete,
     'credentialVersion': credentialVersion,
   };
 
@@ -288,6 +364,10 @@ class BookmarkSnapshot extends WearMessage {
     final list = raw is List ? raw : const [];
     final rawPast = payload['past'];
     final pastList = rawPast is List ? rawPast : const [];
+    final rawPaused = payload['paused'];
+    final paused = rawPaused is List
+        ? [for (final entry in rawPaused) ?WearPausedBlock.fromPayload(entry)]
+        : null;
     final version = payload['credentialVersion'];
     return BookmarkSnapshot(
       // Unparseable entries are skipped rather than failing the whole snapshot:
@@ -296,6 +376,11 @@ class BookmarkSnapshot extends WearMessage {
       current: CurrentBlock.fromPayload(payload['current']),
       past: [for (final entry in pastList) ?PastBlock.fromPayload(entry)],
       acceptsMerge: payload['acceptsMerge'] == true,
+      acceptsPause: payload['acceptsPause'] == true,
+      paused: paused,
+      pausedComplete:
+          payload['pausedComplete'] != false &&
+          (rawPaused is! List || paused!.length == rawPaused.length),
       // A peer too old to advertise one reads as 0, which is never newer than
       // anything — so an older phone simply never prompts a fetch, rather than
       // prompting one that cannot be answered.
@@ -316,6 +401,11 @@ class SwitchRequest extends WearMessage {
     required this.activityId,
     required this.at,
     this.comment,
+    this.pauses = false,
+    this.resumes,
+    this.plannedEnd,
+    this.alarmTitle,
+    this.alarmBody,
   });
 
   static const kind = 'switch';
@@ -324,6 +414,19 @@ class SwitchRequest extends WearMessage {
   final String activityId;
   final DateTime at;
   final String? comment;
+
+  /// Whether the block this boundary closes waits from now on. Which block that
+  /// is, the phone finds itself: it may be one the watch does not show.
+  final bool pauses;
+
+  /// The paused block this one brings back.
+  final String? resumes;
+  final DateTime? plannedEnd;
+
+  /// What the phone's alarm says at [plannedEnd]. The native side arms it while
+  /// the app is closed, with no database to read the name from.
+  final String? alarmTitle;
+  final String? alarmBody;
 
   @override
   String get type => kind;
@@ -335,6 +438,11 @@ class SwitchRequest extends WearMessage {
     // Epoch millis, matching how the boundary is stored.
     'at': at.millisecondsSinceEpoch,
     'comment': comment,
+    'pauses': pauses,
+    'resumes': resumes,
+    'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
+    'alarmTitle': alarmTitle,
+    'alarmBody': alarmBody,
   };
 
   static SwitchRequest? fromPayload(Map<Object?, Object?> payload) {
@@ -342,6 +450,9 @@ class SwitchRequest extends WearMessage {
     final activityId = payload['activityId'];
     final at = payload['at'];
     final comment = payload['comment'];
+    final resumes = payload['resumes'];
+    final alarmTitle = payload['alarmTitle'];
+    final alarmBody = payload['alarmBody'];
     if (changeSyncId is! String || changeSyncId.isEmpty) return null;
     if (activityId is! String || activityId.isEmpty) return null;
     if (at is! int) return null;
@@ -350,6 +461,11 @@ class SwitchRequest extends WearMessage {
       activityId: activityId,
       at: DateTime.fromMillisecondsSinceEpoch(at),
       comment: comment is String ? comment : null,
+      pauses: payload['pauses'] == true,
+      resumes: resumes is String && resumes.isNotEmpty ? resumes : null,
+      plannedEnd: _instant(payload['plannedEnd']),
+      alarmTitle: alarmTitle is String ? alarmTitle : null,
+      alarmBody: alarmBody is String ? alarmBody : null,
     );
   }
 }

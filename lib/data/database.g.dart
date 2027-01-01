@@ -739,6 +739,18 @@ class $ActivityChangesTable extends ActivityChanges
         type: DriftSqlType.int,
         requiredDuringInsert: false,
       ).withConverter<DateTime?>($ActivityChangesTable.$converterplannedEndn);
+  static const VerificationMeta _pausedMeta = const VerificationMeta('paused');
+  @override
+  late final GeneratedColumn<bool> paused = GeneratedColumn<bool>(
+    'paused',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("paused" IN (0, 1))',
+    ),
+  );
   static const VerificationMeta _versionMeta = const VerificationMeta(
     'version',
   );
@@ -781,6 +793,7 @@ class $ActivityChangesTable extends ActivityChanges
     changedAt,
     comment,
     plannedEnd,
+    paused,
     version,
     deletedAt,
     dirty,
@@ -809,6 +822,12 @@ class $ActivityChangesTable extends ActivityChanges
       context.handle(
         _commentMeta,
         comment.isAcceptableOrUnknown(data['comment']!, _commentMeta),
+      );
+    }
+    if (data.containsKey('paused')) {
+      context.handle(
+        _pausedMeta,
+        paused.isAcceptableOrUnknown(data['paused']!, _pausedMeta),
       );
     }
     if (data.containsKey('version')) {
@@ -858,6 +877,10 @@ class $ActivityChangesTable extends ActivityChanges
           data['${effectivePrefix}planned_end'],
         ),
       ),
+      paused: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}paused'],
+      ),
       version: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}version'],
@@ -895,6 +918,10 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
 
   /// The instant the block is planned to run until, or null without a plan.
   final DateTime? plannedEnd;
+
+  /// Whether the block waits to be brought back, or null when no device has
+  /// said, which a sync must not mistake for "no".
+  final bool? paused;
   final int version;
   final DateTime? deletedAt;
 
@@ -905,6 +932,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     required this.changedAt,
     this.comment,
     this.plannedEnd,
+    this.paused,
     required this.version,
     this.deletedAt,
     required this.dirty,
@@ -926,6 +954,9 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
         $ActivityChangesTable.$converterplannedEndn.toSql(plannedEnd),
       );
     }
+    if (!nullToAbsent || paused != null) {
+      map['paused'] = Variable<bool>(paused);
+    }
     map['version'] = Variable<int>(version);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<DateTime>(deletedAt);
@@ -944,6 +975,9 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       plannedEnd: plannedEnd == null && nullToAbsent
           ? const Value.absent()
           : Value(plannedEnd),
+      paused: paused == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paused),
       version: Value(version),
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
@@ -962,6 +996,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       changedAt: serializer.fromJson<DateTime>(json['changedAt']),
       comment: serializer.fromJson<String?>(json['comment']),
       plannedEnd: serializer.fromJson<DateTime?>(json['plannedEnd']),
+      paused: serializer.fromJson<bool?>(json['paused']),
       version: serializer.fromJson<int>(json['version']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       dirty: serializer.fromJson<bool>(json['dirty']),
@@ -975,6 +1010,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       'changedAt': serializer.toJson<DateTime>(changedAt),
       'comment': serializer.toJson<String?>(comment),
       'plannedEnd': serializer.toJson<DateTime?>(plannedEnd),
+      'paused': serializer.toJson<bool?>(paused),
       'version': serializer.toJson<int>(version),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'dirty': serializer.toJson<bool>(dirty),
@@ -986,6 +1022,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     DateTime? changedAt,
     Value<String?> comment = const Value.absent(),
     Value<DateTime?> plannedEnd = const Value.absent(),
+    Value<bool?> paused = const Value.absent(),
     int? version,
     Value<DateTime?> deletedAt = const Value.absent(),
     bool? dirty,
@@ -994,6 +1031,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     changedAt: changedAt ?? this.changedAt,
     comment: comment.present ? comment.value : this.comment,
     plannedEnd: plannedEnd.present ? plannedEnd.value : this.plannedEnd,
+    paused: paused.present ? paused.value : this.paused,
     version: version ?? this.version,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     dirty: dirty ?? this.dirty,
@@ -1006,6 +1044,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       plannedEnd: data.plannedEnd.present
           ? data.plannedEnd.value
           : this.plannedEnd,
+      paused: data.paused.present ? data.paused.value : this.paused,
       version: data.version.present ? data.version.value : this.version,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       dirty: data.dirty.present ? data.dirty.value : this.dirty,
@@ -1019,6 +1058,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
           ..write('changedAt: $changedAt, ')
           ..write('comment: $comment, ')
           ..write('plannedEnd: $plannedEnd, ')
+          ..write('paused: $paused, ')
           ..write('version: $version, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('dirty: $dirty')
@@ -1032,6 +1072,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     changedAt,
     comment,
     plannedEnd,
+    paused,
     version,
     deletedAt,
     dirty,
@@ -1044,6 +1085,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
           other.changedAt == this.changedAt &&
           other.comment == this.comment &&
           other.plannedEnd == this.plannedEnd &&
+          other.paused == this.paused &&
           other.version == this.version &&
           other.deletedAt == this.deletedAt &&
           other.dirty == this.dirty);
@@ -1054,6 +1096,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
   final Value<DateTime> changedAt;
   final Value<String?> comment;
   final Value<DateTime?> plannedEnd;
+  final Value<bool?> paused;
   final Value<int> version;
   final Value<DateTime?> deletedAt;
   final Value<bool> dirty;
@@ -1063,6 +1106,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     this.changedAt = const Value.absent(),
     this.comment = const Value.absent(),
     this.plannedEnd = const Value.absent(),
+    this.paused = const Value.absent(),
     this.version = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.dirty = const Value.absent(),
@@ -1073,6 +1117,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     required DateTime changedAt,
     this.comment = const Value.absent(),
     this.plannedEnd = const Value.absent(),
+    this.paused = const Value.absent(),
     this.version = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.dirty = const Value.absent(),
@@ -1084,6 +1129,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     Expression<int>? changedAt,
     Expression<String>? comment,
     Expression<int>? plannedEnd,
+    Expression<bool>? paused,
     Expression<int>? version,
     Expression<DateTime>? deletedAt,
     Expression<bool>? dirty,
@@ -1094,6 +1140,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
       if (changedAt != null) 'changed_at': changedAt,
       if (comment != null) 'comment': comment,
       if (plannedEnd != null) 'planned_end': plannedEnd,
+      if (paused != null) 'paused': paused,
       if (version != null) 'version': version,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (dirty != null) 'dirty': dirty,
@@ -1106,6 +1153,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     Value<DateTime>? changedAt,
     Value<String?>? comment,
     Value<DateTime?>? plannedEnd,
+    Value<bool?>? paused,
     Value<int>? version,
     Value<DateTime?>? deletedAt,
     Value<bool>? dirty,
@@ -1116,6 +1164,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
       changedAt: changedAt ?? this.changedAt,
       comment: comment ?? this.comment,
       plannedEnd: plannedEnd ?? this.plannedEnd,
+      paused: paused ?? this.paused,
       version: version ?? this.version,
       deletedAt: deletedAt ?? this.deletedAt,
       dirty: dirty ?? this.dirty,
@@ -1142,6 +1191,9 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
         $ActivityChangesTable.$converterplannedEndn.toSql(plannedEnd.value),
       );
     }
+    if (paused.present) {
+      map['paused'] = Variable<bool>(paused.value);
+    }
     if (version.present) {
       map['version'] = Variable<int>(version.value);
     }
@@ -1164,6 +1216,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
           ..write('changedAt: $changedAt, ')
           ..write('comment: $comment, ')
           ..write('plannedEnd: $plannedEnd, ')
+          ..write('paused: $paused, ')
           ..write('version: $version, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('dirty: $dirty, ')
@@ -2539,6 +2592,7 @@ typedef $$ActivityChangesTableCreateCompanionBuilder =
       required DateTime changedAt,
       Value<String?> comment,
       Value<DateTime?> plannedEnd,
+      Value<bool?> paused,
       Value<int> version,
       Value<DateTime?> deletedAt,
       Value<bool> dirty,
@@ -2550,6 +2604,7 @@ typedef $$ActivityChangesTableUpdateCompanionBuilder =
       Value<DateTime> changedAt,
       Value<String?> comment,
       Value<DateTime?> plannedEnd,
+      Value<bool?> paused,
       Value<int> version,
       Value<DateTime?> deletedAt,
       Value<bool> dirty,
@@ -2629,6 +2684,11 @@ class $$ActivityChangesTableFilterComposer
         builder: (column) => ColumnWithTypeConverterFilters(column),
       );
 
+  ColumnFilters<bool> get paused => $composableBuilder(
+    column: $table.paused,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get version => $composableBuilder(
     column: $table.version,
     builder: (column) => ColumnFilters(column),
@@ -2701,6 +2761,11 @@ class $$ActivityChangesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get paused => $composableBuilder(
+    column: $table.paused,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get version => $composableBuilder(
     column: $table.version,
     builder: (column) => ColumnOrderings(column),
@@ -2740,6 +2805,9 @@ class $$ActivityChangesTableAnnotationComposer
         column: $table.plannedEnd,
         builder: (column) => column,
       );
+
+  GeneratedColumn<bool> get paused =>
+      $composableBuilder(column: $table.paused, builder: (column) => column);
 
   GeneratedColumn<int> get version =>
       $composableBuilder(column: $table.version, builder: (column) => column);
@@ -2812,6 +2880,7 @@ class $$ActivityChangesTableTableManager
                 Value<DateTime> changedAt = const Value.absent(),
                 Value<String?> comment = const Value.absent(),
                 Value<DateTime?> plannedEnd = const Value.absent(),
+                Value<bool?> paused = const Value.absent(),
                 Value<int> version = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
@@ -2821,6 +2890,7 @@ class $$ActivityChangesTableTableManager
                 changedAt: changedAt,
                 comment: comment,
                 plannedEnd: plannedEnd,
+                paused: paused,
                 version: version,
                 deletedAt: deletedAt,
                 dirty: dirty,
@@ -2832,6 +2902,7 @@ class $$ActivityChangesTableTableManager
                 required DateTime changedAt,
                 Value<String?> comment = const Value.absent(),
                 Value<DateTime?> plannedEnd = const Value.absent(),
+                Value<bool?> paused = const Value.absent(),
                 Value<int> version = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
@@ -2841,6 +2912,7 @@ class $$ActivityChangesTableTableManager
                 changedAt: changedAt,
                 comment: comment,
                 plannedEnd: plannedEnd,
+                paused: paused,
                 version: version,
                 deletedAt: deletedAt,
                 dirty: dirty,

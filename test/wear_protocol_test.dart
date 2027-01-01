@@ -80,6 +80,72 @@ void main() {
       expect(decoded.acceptsMerge, isTrue);
     });
 
+    test('round-trips the paused blocks and the plan of the running one', () {
+      const email = WearActivity(syncId: 'email', name: 'Email', color: '#3A7BC9');
+      final plannedEnd = DateTime.fromMillisecondsSinceEpoch(1770001800123);
+      PastBlock block(String id, int startedAt) => PastBlock(
+        changeId: id,
+        startedAt: DateTime.fromMillisecondsSinceEpoch(startedAt),
+        activities: const [email],
+        version: 2,
+      );
+      final original = BookmarkSnapshot(
+        activities: const [],
+        current: CurrentBlock(
+          changeId: 'c3',
+          startedAt: DateTime.fromMillisecondsSinceEpoch(1770000600000),
+          activity: email,
+          plannedEnd: plannedEnd,
+        ),
+        acceptsPause: true,
+        paused: [
+          WearPausedBlock(
+            block: block('c1', 1770000000123),
+            closedBy: block('c2', 1770000300000),
+            plannedEnd: plannedEnd,
+          ),
+        ],
+        pausedComplete: false,
+      );
+
+      final decoded = roundTrip(original) as BookmarkSnapshot;
+
+      expect(decoded.current!.plannedEnd, plannedEnd);
+      expect(decoded.current!.namesPlan, isTrue);
+      expect(decoded.acceptsPause, isTrue);
+      expect(decoded.pausedComplete, isFalse);
+      expect(decoded.paused!.single.block.changeId, 'c1');
+      expect(decoded.paused!.single.closedBy.changeId, 'c2');
+      expect(decoded.paused!.single.plannedEnd, plannedEnd);
+      expect(decoded.changeIds, {'c1', 'c2', 'c3'});
+    });
+
+    test('a snapshot from a build that does not know pauses says nothing about them', () {
+      final decoded = BookmarkSnapshot.fromPayload({
+        'activities': const [],
+        'current': {
+          'changeId': 'c1',
+          'startedAt': 1770000000123,
+          'activity': {'syncId': 'a', 'name': 'Deep work', 'color': '#4F8FEE'},
+        },
+      });
+
+      expect(decoded.acceptsPause, isFalse);
+      expect(decoded.paused, isNull);
+      expect(decoded.current!.namesPlan, isFalse);
+    });
+
+    test('a list that lost a malformed paused block is not complete', () {
+      final decoded = BookmarkSnapshot.fromPayload({
+        'activities': const [],
+        'paused': ['junk'],
+        'pausedComplete': true,
+      });
+
+      expect(decoded.paused, isEmpty);
+      expect(decoded.pausedComplete, isFalse);
+    });
+
     test('a snapshot from a build without past blocks or notes still parses', () {
       final decoded =
           WearMessage.decode('bookmarks', {
@@ -197,6 +263,39 @@ void main() {
               as SwitchRequest;
 
       expect(decoded.comment, 'PR 31');
+    });
+
+    test('carries what a pause and a Back say', () {
+      final at = DateTime.fromMillisecondsSinceEpoch(1770000000123);
+      final plannedEnd = DateTime.fromMillisecondsSinceEpoch(1770001800123);
+      final decoded =
+          roundTrip(
+                SwitchRequest(
+                  changeSyncId: 'change-1',
+                  activityId: 'a',
+                  at: at,
+                  pauses: true,
+                  resumes: 'change-0',
+                  plannedEnd: plannedEnd,
+                  alarmTitle: 'title',
+                  alarmBody: 'body',
+                ),
+              )
+              as SwitchRequest;
+
+      expect(decoded.pauses, isTrue);
+      expect(decoded.resumes, 'change-0');
+      expect(decoded.plannedEnd, plannedEnd);
+      expect(decoded.alarmTitle, 'title');
+      expect(decoded.alarmBody, 'body');
+    });
+
+    test('a switch from a build without pauses pauses nothing and brings nothing back', () {
+      final decoded = SwitchRequest.fromPayload({'changeSyncId': 'c', 'activityId': 'a', 'at': 1})!;
+
+      expect(decoded.pauses, isFalse);
+      expect(decoded.resumes, isNull);
+      expect(decoded.plannedEnd, isNull);
     });
 
     test('a switch from a build without notes opens with none', () {

@@ -136,6 +136,7 @@ class ChangeDto {
     this.comment,
     this.plannedEnd,
     this.namesPlan = true,
+    this.paused,
     this.deletedAt,
     this.activityIds = const [],
   });
@@ -149,6 +150,10 @@ class ChangeDto {
   /// as the block having none: the receiver then keeps the plan it holds.
   final bool namesPlan;
 
+  /// Null when the sender does not know whether the block waits: the receiver
+  /// then keeps the mark it holds.
+  final bool? paused;
+
   final int version;
   final DateTime? deletedAt;
   final List<String> activityIds;
@@ -158,6 +163,7 @@ class ChangeDto {
     'changedAt': changedAt.millisecondsSinceEpoch,
     'comment': comment,
     if (namesPlan) 'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
+    'paused': ?paused,
     'version': version,
     'deletedAt': deletedAt?.millisecondsSinceEpoch,
     'activityIds': activityIds,
@@ -177,6 +183,7 @@ class ChangeDto {
       comment: raw['comment'] is String ? raw['comment'] as String : null,
       plannedEnd: _millis(raw['plannedEnd']),
       namesPlan: raw.containsKey('plannedEnd'),
+      paused: raw['paused'] is bool ? raw['paused'] as bool : null,
       version: version,
       deletedAt: _millis(raw['deletedAt']),
       activityIds: [

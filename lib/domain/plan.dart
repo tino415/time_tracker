@@ -1,3 +1,4 @@
+import '../data/database.dart';
 import '../format.dart';
 import 'block.dart';
 
@@ -48,10 +49,16 @@ PlanAlert? planAlertFor(Block? current, DateTime now) {
     changeId: current.change.syncId,
     startedAt: current.start,
     endsAt: end,
-    title: '${current.activities.map((a) => a.name).join(' + ')} · planned time is up',
-    body: 'Planned until ${formatTimeOfDay(end)}. Still tracking.',
+    title: planAlertTitle(current.activities),
+    body: planAlertBody(end),
   );
 }
+
+String planAlertTitle(List<Activity> activities) =>
+    '${activities.map((a) => a.name).join(' + ')} · planned time is up';
+
+String planAlertBody(DateTime plannedEnd) =>
+    'Planned until ${formatTimeOfDay(plannedEnd)}. Still tracking.';
 
 bool isPlanOver(DateTime plannedEnd, DateTime now) => !plannedEnd.isAfter(now);
 

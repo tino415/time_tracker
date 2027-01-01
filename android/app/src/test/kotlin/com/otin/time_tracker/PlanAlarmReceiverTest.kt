@@ -108,6 +108,25 @@ class PlanAlarmReceiverTest {
         assertTrue(shownNotification() != null)
     }
 
+    @Test
+    fun `sounds over an older cached block`() {
+        cache(bookmarksPayload())
+
+        fire(plan(changeId = "back").copy(startedAt = STARTED_AT + 60_000))
+
+        assertTrue(shownNotification() != null)
+    }
+
+    @Test
+    fun `sounds over a newer cached block that the watch merged away`() {
+        cache(bookmarksPayload())
+        park("merge", """{"changeSyncId":"c1","version":4}""")
+
+        fire(plan(changeId = "c0").copy(startedAt = STARTED_AT - 60_000))
+
+        assertTrue(shownNotification() != null)
+    }
+
     private fun plan(changeId: String) = PlanAlarm.Plan(
         changeId = changeId,
         startedAt = STARTED_AT,

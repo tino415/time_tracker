@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import java.io.File
 
 /**
  * Says that the planned time is up, unless another block runs by now. Works with
@@ -17,20 +16,8 @@ class PlanAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val plan = PlanAlarm.planIn(intent) ?: return
-        if (anotherBlockRuns(context, plan)) return
+        if (PlanAlarm(context).anotherBlockRuns(plan)) return
         notify(context, plan)
-    }
-
-    /** A cached `current` of null is no other block: it is also what a multi-activity one looks like. */
-    private fun anotherBlockRuns(context: Context, plan: PlanAlarm.Plan): Boolean {
-        val cached = CurrentStateCache.read(File(context.filesDir, CurrentStateCache.FILE_NAME))
-        val current = cached?.optJSONObject("current")
-        if (current != null && current.optString("changeId") != plan.changeId) return true
-        return WearQueue.endsBlock(
-            File(context.filesDir, WearQueue.FILE_NAME),
-            plan.changeId,
-            plan.startedAt,
-        )
     }
 
     private fun notify(context: Context, plan: PlanAlarm.Plan) {

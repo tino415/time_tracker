@@ -141,6 +141,7 @@ void main() {
         changedAt: DateTime.fromMillisecondsSinceEpoch(1770000000123),
         comment: 'standup, ran long',
         plannedEnd: DateTime.fromMillisecondsSinceEpoch(1770001500123),
+        paused: true,
         version: 3,
         activityIds: const ['a', 'b'],
       );
@@ -153,7 +154,21 @@ void main() {
       expect(decoded.comment, 'standup, ran long');
       expect(decoded.plannedEnd, DateTime.fromMillisecondsSinceEpoch(1770001500123));
       expect(decoded.namesPlan, isTrue);
+      expect(decoded.paused, isTrue);
       expect(decoded.activityIds, ['a', 'b']);
+    });
+
+    test('names the paused mark only when somebody set it', () {
+      ChangeDto withMark(bool? paused) => ChangeDto(
+        syncId: 'c1',
+        changedAt: DateTime.fromMillisecondsSinceEpoch(1770000000123),
+        paused: paused,
+        version: 1,
+      );
+
+      expect(withMark(null).toJson().containsKey('paused'), isFalse);
+      expect(ChangeDto.fromJson(withMark(null).toJson())!.paused, isNull);
+      expect(ChangeDto.fromJson(withMark(false).toJson())!.paused, isFalse);
     });
 
     test('a malformed id inside the set is dropped, the change survives', () {

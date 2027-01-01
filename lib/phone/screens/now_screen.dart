@@ -19,6 +19,7 @@ import '../widgets/block_comment.dart';
 import '../widgets/block_plan.dart';
 import '../widgets/block_start.dart';
 import '../widgets/neo.dart';
+import '../widgets/paused_section.dart';
 import '../widgets/switch_undo.dart';
 
 /// Focus for the Now screen's paste/search field.
@@ -199,6 +200,7 @@ class _Browse extends StatelessWidget {
       children: [
         _HeroCard(block: current),
         const SizedBox(height: 18),
+        const PausedSection(),
         NeoSectionHeader('Switch to · bookmarked'),
         const SizedBox(height: 12),
         if (bookmarked.isEmpty)
@@ -321,6 +323,8 @@ List<Activity> matchingActivities(List<Activity> all, String query) {
 }
 
 /// One tap, no typing: open a boundary *now* and decide what it was afterwards.
+/// Interrupted does the same and leaves the running block waiting, so it is
+/// offered only while something runs.
 ///
 /// The row of the band furthest from the pinned edge, so it is the one that
 /// scrolls away when the window runs out of room. The band owns the fill and the
@@ -331,17 +335,36 @@ class _StartNowBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Offered unconditionally, including while an unnamed block is already
+    final controller = ref.read(trackerControllerProvider);
+    final running = ref.watch(currentBlockProvider)?.activities.isNotEmpty ?? false;
+    // Start now is offered unconditionally, including while an unnamed block is already
     // running. It used to hide itself then, on the reasoning that the useful
     // action was naming the running block instead — but starting a second
     // unnamed block is exactly what the watch does, and two in a row are two
     // different things to name later, not one thing tapped twice.
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      child: NeoButton(
-        label: '▶ start now · name it later',
-        shadowOffset: 4,
-        onTap: () => ref.read(trackerControllerProvider).startUnsorted(),
+      child: Row(
+        children: [
+          if (running) ...[
+            Expanded(
+              child: NeoButton(
+                label: '‖ interrupted',
+                shadowOffset: 4,
+                onTap: controller.interrupt,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: NeoButton(
+              label: '▶ start now',
+              primary: true,
+              shadowOffset: 4,
+              onTap: controller.startUnsorted,
+            ),
+          ),
+        ],
       ),
     );
   }

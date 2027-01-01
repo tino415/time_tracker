@@ -1,7 +1,9 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/block.dart';
 import '../domain/calendar.dart';
+import '../domain/paused.dart';
 import 'database.dart';
 import 'providers.dart';
 import 'repositories.dart';
@@ -34,6 +36,13 @@ class TrackerController {
 
   final ActivityRepository _activities;
   final ChangeRepository _changes;
+
+  /// Ids whose return is being written, so a second tap on the same row does not
+  /// open a second block before the first has landed.
+  final _bringingBack = <String>{};
+
+  static const _doubleTapWindow = Duration(seconds: 1);
+  DateTime? _lastInterrupt;
 
   /// The normal live action: open a new block tracking [activityId] and mark it
   /// as just-used (recency drives the paste/search autocomplete).
@@ -95,7 +104,52 @@ class TrackerController {
     await _activities.touchUsed(unsorted.syncId, now);
   }
 
-  /// Start tracking what [block] tracked, as of now.
+  /// Leave the running block waiting and start an unnamed one, now. A double tap
+  /// counts once: the second would leave the unnamed block waiting too.
+  Future<void> interrupt() async {
+    if (_isDoubleTap(clock.now())) return;
+    final unsorted = await _activities.ensureUnsorted();
+    final now = DateTime.now();
+    await _changes.switchTo(unsorted.syncId, at: now, pauses: true);
+    await _activities.touchUsed(unsorted.syncId, now);
+  }
+
+  bool _isDoubleTap(DateTime tappedAt) {
+    final last = _lastInterrupt;
+    if (last != null && tappedAt.difference(last).abs() < _doubleTapWindow) return true;
+    _lastInterrupt = tappedAt;
+    return false;
+  }
+
+  /// Start tracking what [paused] tracked, with its note and the minutes it had
+  /// left. Does nothing for a block that has been brought back already.
+  Future<void> bringBack(Block paused) async {
+    final id = paused.change.syncId;
+    if (!_bringingBack.add(id)) return;
+    try {
+      final stored = await _changes.changeById(id);
+      if (stored?.paused != true) return;
+      _lastInterrupt = null;
+      final now = DateTime.now();
+      await _startSetOf(
+        paused,
+        at: now,
+        bringsBack: BroughtBack(
+          changeId: id,
+          comment: paused.comment,
+          plannedEnd: plannedEndIfBroughtBackAt(now, paused),
+        ),
+      );
+    } finally {
+      _bringingBack.remove(id);
+    }
+  }
+
+  /// Take a block off the paused list without starting it.
+  Future<void> dropPaused(String changeId) => _changes.setPaused(changeId, false);
+
+  /// Start tracking what [block] tracked, as of now. A paused block comes back
+  /// instead, see [bringBack].
   ///
   /// Deliberately *not* an edit of [block]: every other gesture on a timeline row
   /// changes the row under the finger, and this one leaves history alone and
@@ -111,20 +165,22 @@ class TrackerController {
   /// No special case for "already running": that opens a new block, exactly as
   /// re-picking on Now does, because a second block is how a different note gets
   /// attached to the same work.
-  Future<void> resumeBlock(Block block) async {
+  Future<void> resumeBlock(Block block) =>
+      isPaused(block) ? bringBack(block) : _startSetOf(block, at: DateTime.now());
+
+  Future<void> _startSetOf(Block block, {required DateTime at, BroughtBack? bringsBack}) async {
     final ids = [for (final a in block.activities) a.syncId];
     if (ids.isEmpty) return;
 
-    final now = DateTime.now();
     // The first activity opens the boundary; the rest join it. There is no
     // "switch to a set" primitive, and inventing one here would duplicate what
     // tagging already does.
-    final change = await _changes.switchTo(ids.first, at: now);
+    final change = await _changes.switchTo(ids.first, at: at, bringsBack: bringsBack);
     for (final id in ids.skip(1)) {
       await _changes.addActivityToChange(change.syncId, id);
     }
     for (final id in ids) {
-      await _activities.touchUsed(id, now);
+      await _activities.touchUsed(id, at);
     }
   }
 

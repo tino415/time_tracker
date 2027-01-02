@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../domain/routine_step.dart';
+
 part 'database.g.dart';
 
 // The change-point / event-log data model (see ~/org/todo.org
@@ -113,6 +115,10 @@ class ActivityChanges extends Table {
   /// Whether the block waits to be brought back, or null when no device has
   /// said, which a sync must not mistake for "no".
   BoolColumn get paused => boolean().nullable()();
+
+  /// The [PlanLines] row this block was started from, which that row's state is
+  /// read back out of.
+  TextColumn get planLineId => text().nullable()();
   IntColumn get version => integer().withDefault(const Constant(1))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
 
@@ -135,6 +141,65 @@ class ActivityChangeActivities extends Table {
 
   @override
   Set<Column> get primaryKey => {activityChangeId, activityId};
+}
+
+/// One line of the plan for a day.
+///
+/// Whether it waits, runs, is paused or is done is not stored: it is read from
+/// the blocks that carry its id, see `lineState`.
+class PlanLines extends Table {
+  TextColumn get syncId => text()();
+
+  /// `YYYY-MM-DD`, the day that begins at 04:00 on that date.
+  TextColumn get day => text()();
+  RealColumn get position => real()();
+
+  /// No foreign key: a line can arrive before its activity.
+  TextColumn get activityId => text()();
+  TextColumn get note => text().nullable()();
+  IntColumn get minutes => integer().nullable()();
+
+  /// Minute of the day it is fixed to; before 04:00 it is the night that ends
+  /// [day].
+  IntColumn get startsAt => integer().nullable()();
+
+  /// Shared by the lines one routine added together.
+  TextColumn get routineRun => text().nullable()();
+  TextColumn get routineName => text().nullable()();
+
+  IntColumn get version => integer().withDefault(const Constant(1))();
+  DateTimeColumn get deletedAt => dateTime().nullable()();
+
+  /// See [Activities.dirty].
+  BoolColumn get dirty => boolean().withDefault(const Constant(true))();
+
+  @override
+  Set<Column> get primaryKey => {syncId};
+}
+
+class RoutineStepListConverter extends TypeConverter<List<RoutineStep>, String> {
+  const RoutineStepListConverter();
+
+  @override
+  List<RoutineStep> fromSql(String fromDb) => routineStepsFromJson(jsonDecode(fromDb));
+
+  @override
+  String toSql(List<RoutineStep> value) => jsonEncode(value);
+}
+
+/// A saved list that is added to a day as lines of its own.
+class Routines extends Table {
+  TextColumn get syncId => text()();
+  TextColumn get name => text()();
+  TextColumn get steps => text().map(const RoutineStepListConverter())();
+  IntColumn get version => integer().withDefault(const Constant(1))();
+  DateTimeColumn get deletedAt => dateTime().nullable()();
+
+  /// See [Activities.dirty].
+  BoolColumn get dirty => boolean().withDefault(const Constant(true))();
+
+  @override
+  Set<Column> get primaryKey => {syncId};
 }
 
 /// Relay messages this device could not deliver, kept until the peer is back.
@@ -162,14 +227,22 @@ class WearOutbox extends Table {
 }
 
 @DriftDatabase(
-  tables: [Activities, ActivityChanges, ActivityChangeActivities, SyncMeta, WearOutbox],
+  tables: [
+    Activities,
+    ActivityChanges,
+    ActivityChangeActivities,
+    PlanLines,
+    Routines,
+    SyncMeta,
+    WearOutbox,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -202,9 +275,13 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 7) {
         await m.addColumn(activityChanges, activityChanges.paused);
-        // The older app passed over the marks it was sent, so everything has to
-        // be read from the server again.
-        await (delete(syncMeta)..where((t) => t.key.equals('cursor'))).go();
+        await _readEverythingFromTheServerAgain();
+      }
+      if (from < 8) {
+        await m.createTable(planLines);
+        await m.createTable(routines);
+        await m.addColumn(activityChanges, activityChanges.planLineId);
+        await _readEverythingFromTheServerAgain();
       }
     },
     beforeOpen: (details) async {
@@ -213,6 +290,9 @@ class AppDatabase extends _$AppDatabase {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  Future<void> _readEverythingFromTheServerAgain() =>
+      (delete(syncMeta)..where((t) => t.key.equals('cursor'))).go();
 
   static QueryExecutor _openConnection() => driftDatabase(
     name: 'time_tracker',

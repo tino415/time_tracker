@@ -12,6 +12,8 @@ import '../../domain/unsorted.dart';
 import '../../format.dart';
 import '../../theme/tokens.dart';
 import '../breakpoints.dart';
+import '../now_page.dart';
+import '../phone_app.dart' show nowTab, tabProvider;
 import '../widgets/activity_editor.dart';
 import '../widgets/assign_activity.dart';
 import '../widgets/block_actions.dart';
@@ -19,8 +21,11 @@ import '../widgets/block_comment.dart';
 import '../widgets/block_plan.dart';
 import '../widgets/block_start.dart';
 import '../widgets/neo.dart';
+import '../widgets/next_card.dart';
 import '../widgets/paused_section.dart';
+import '../widgets/plan_list.dart';
 import '../widgets/switch_undo.dart';
+import 'plan_screen.dart';
 
 /// Focus for the Now screen's paste/search field.
 ///
@@ -33,16 +38,36 @@ final quickSwitchFocusProvider = Provider<FocusNode>((ref) {
   return node;
 });
 
-/// The live "Now" screen: the current-activity hero, a bookmarked quick-switch
-/// grid, and a paste/search field for switching to (or creating) any activity.
-class NowScreen extends ConsumerStatefulWidget {
+/// The Now tab: the running block, or the plan in its place where the window has
+/// no room for both.
+class NowScreen extends ConsumerWidget {
   const NowScreen({super.key});
 
   @override
-  ConsumerState<NowScreen> createState() => _NowScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showsPlan =
+        ref.watch(nowPageProvider) == NowPage.plan &&
+        MediaQuery.sizeOf(context).width < planBesideBreakpoint;
+    return PopScope(
+      canPop: !showsPlan || ref.watch(tabProvider) != nowTab,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) ref.read(nowPageProvider.notifier).state = NowPage.card;
+      },
+      child: showsPlan ? const PlanScreen() : const _RunningAndStarts(),
+    );
+  }
 }
 
-class _NowScreenState extends ConsumerState<NowScreen> {
+/// The live "Now" screen: the current-activity hero, a bookmarked quick-switch
+/// grid, and a paste/search field for switching to (or creating) any activity.
+class _RunningAndStarts extends ConsumerStatefulWidget {
+  const _RunningAndStarts();
+
+  @override
+  ConsumerState<_RunningAndStarts> createState() => _RunningAndStartsState();
+}
+
+class _RunningAndStartsState extends ConsumerState<_RunningAndStarts> {
   final _search = TextEditingController();
 
   @override
@@ -81,7 +106,9 @@ class _NowScreenState extends ConsumerState<NowScreen> {
     // shell _ReadableWidth caps this screen at contentMaxWidth and the sidebar
     // takes sidebarWidth off it, so the local width answers a different question
     // than "does this window have a sidebar".
-    final onTop = MediaQuery.sizeOf(context).width >= sidebarBreakpoint;
+    final width = MediaQuery.sizeOf(context).width;
+    final onTop = width >= sidebarBreakpoint;
+    final hasPlanBeside = width >= planBesideBreakpoint;
 
     // The band is measured against the body rather than against the infinity a
     // Column hands a non-flexible child, and it scrolls from its own pinned
@@ -111,20 +138,45 @@ class _NowScreenState extends ConsumerState<NowScreen> {
                 },
               ),
               Expanded(
-                child: query.isEmpty
-                    ? _Browse(activities: activities, current: current)
-                    : _Matches(
-                        matches: matchingActivities(activities, query),
-                        query: query,
-                        fromTop: onTop,
-                        onSwitch: _switchTo,
-                        onCreate: _createFromSearch,
-                      ),
+                child: _BesidePlan(
+                  isSplit: hasPlanBeside,
+                  child: query.isEmpty
+                      ? _Browse(activities: activities, current: current, showsNext: !hasPlanBeside)
+                      : _Matches(
+                          matches: matchingActivities(activities, query),
+                          query: query,
+                          fromTop: onTop,
+                          onSwitch: _switchTo,
+                          onCreate: _createFromSearch,
+                        ),
+                ),
               ),
             ],
           );
         },
       ),
+    );
+  }
+}
+
+class _BesidePlan extends StatelessWidget {
+  const _BesidePlan({required this.isSplit, required this.child});
+
+  final bool isSplit;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isSplit) return child;
+    final line = neo(context).line;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: child),
+        Container(width: 3, color: line),
+        const Expanded(child: PlanPane()),
+        Container(width: 3, color: line),
+      ],
     );
   }
 }
@@ -184,10 +236,11 @@ class _ChromeBand extends StatelessWidget {
 
 /// What the screen shows when nothing is typed.
 class _Browse extends StatelessWidget {
-  const _Browse({required this.activities, required this.current});
+  const _Browse({required this.activities, required this.current, required this.showsNext});
 
   final List<Activity> activities;
   final Block? current;
+  final bool showsNext;
 
   @override
   Widget build(BuildContext context) {
@@ -201,6 +254,7 @@ class _Browse extends StatelessWidget {
         _HeroCard(block: current),
         const SizedBox(height: 18),
         const PausedSection(),
+        if (showsNext) const NextSection(),
         NeoSectionHeader('Switch to · bookmarked'),
         const SizedBox(height: 12),
         if (bookmarked.isEmpty)
@@ -833,6 +887,7 @@ class _QuickSwitchField extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       child: DottedField(
+        key: const ValueKey('quick-switch'),
         controller: controller,
         focusNode: ref.watch(quickSwitchFocusProvider),
         hint: 'search or create task',

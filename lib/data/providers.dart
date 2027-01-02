@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/activity_tree.dart';
 import '../domain/block.dart';
 import 'database.dart';
+import 'drift_plan_repository.dart';
 import 'drift_repositories.dart';
+import 'planned_days.dart';
 import 'repositories.dart';
 import 'storage_probe.dart';
 import 'storage_status.dart';
@@ -26,6 +28,31 @@ final activityRepositoryProvider = Provider<ActivityRepository>((ref) {
 
 final changeRepositoryProvider = Provider<ChangeRepository>((ref) {
   return DriftChangeRepository(ref.watch(databaseProvider));
+});
+
+final planRepositoryProvider = Provider<PlanRepository>((ref) {
+  return DriftPlanRepository(ref.watch(databaseProvider));
+});
+
+final plannedDaysProvider = Provider<PlannedDays>((ref) {
+  return PlannedDays(
+    ref.watch(activityRepositoryProvider),
+    ref.watch(changeRepositoryProvider),
+    ref.watch(planRepositoryProvider),
+  );
+});
+
+/// Overridden on the watch, which has no plan of its own.
+final nextLineSourceProvider = Provider<NextLineSource>((ref) => ref.watch(plannedDaysProvider));
+
+/// Live lines of every day of the plan, in order.
+final planLinesStreamProvider = StreamProvider<List<PlanLine>>((ref) {
+  return ref.watch(planRepositoryProvider).watchLines();
+});
+
+/// Live saved routines, name order.
+final routinesStreamProvider = StreamProvider<List<Routine>>((ref) {
+  return ref.watch(planRepositoryProvider).watchRoutines();
 });
 
 /// Relay messages waiting for the peer to be reachable again.
@@ -83,6 +110,14 @@ final blocksProvider = Provider<List<Block>>((ref) {
   final byId = ref.watch(activitiesByIdProvider);
   return deriveBlocks(changes: changes, activityIdsByChange: byChange, activitiesById: byId);
 });
+
+/// Before all three have emitted, the running block looks absent or unnamed.
+final timelineLoadedProvider = Provider<bool>(
+  (ref) =>
+      ref.watch(changesStreamProvider).hasValue &&
+      ref.watch(changeLinksStreamProvider).hasValue &&
+      ref.watch(activitiesStreamProvider).hasValue,
+);
 
 /// The current/open block (what's tracking now), or null on an empty timeline.
 final currentBlockProvider = Provider<Block?>((ref) {

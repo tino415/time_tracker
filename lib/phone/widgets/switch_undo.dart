@@ -26,6 +26,14 @@ Future<void> switchWithUndo(BuildContext context, WidgetRef ref, String activity
   if (!outcome.splitSameActivity) return;
   if (!context.mounted) return;
 
+  offerUndo(
+    context,
+    'new block · same activity',
+    () => controller.mergeIntoPrevious(outcome.changeId),
+  );
+}
+
+void offerUndo(BuildContext context, String whatHappened, VoidCallback undo) {
   final t = neo(context);
   final messenger = ScaffoldMessenger.of(context);
   // Tapping twice more should not stack three of these.
@@ -40,7 +48,7 @@ Future<void> switchWithUndo(BuildContext context, WidgetRef ref, String activity
       // the phone shell it sits over the Now field until then.
       persist: false,
       content: Text(
-        'new block · same activity',
+        whatHappened,
         style: mono(context, weight: FontWeight.w800, color: t.surface),
       ),
       action: SnackBarAction(
@@ -49,7 +57,7 @@ Future<void> switchWithUndo(BuildContext context, WidgetRef ref, String activity
         // and a light green on a near-white one in the dark theme. `surface` is
         // the bar's own contrast colour in both.
         textColor: t.surface,
-        onPressed: () => controller.mergeIntoPrevious(outcome.changeId),
+        onPressed: undo,
       ),
     ),
   );

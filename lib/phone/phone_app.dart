@@ -7,6 +7,7 @@ import '../data/sync_service.dart';
 import '../theme/tokens.dart';
 import 'breakpoints.dart';
 import 'input_method_restart.dart';
+import 'now_page.dart';
 import 'screens/activities_screen.dart';
 import 'screens/now_screen.dart';
 import 'screens/reports_screen.dart';
@@ -21,6 +22,14 @@ final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
 
 /// Selected bottom-nav tab.
 final tabProvider = StateProvider<int>((_) => 0);
+
+/// Shows tab [index]. Picking Now again leaves the plan that covers it.
+void showTab(WidgetRef ref, int index) {
+  if (index == nowTab && ref.read(tabProvider) == nowTab) {
+    ref.read(nowPageProvider.notifier).state = NowPage.card;
+  }
+  ref.read(tabProvider.notifier).state = index;
+}
 
 /// Tab indices, named so shortcuts and tests address a screen rather than a
 /// position in a list that may be reordered.
@@ -77,7 +86,7 @@ class _Home extends ConsumerWidget {
           child: Row(
             children: [
               FocusTraversalGroup(child: const _Sidebar()),
-              Expanded(child: FocusTraversalGroup(child: _wideBody(tab))),
+              Expanded(child: FocusTraversalGroup(child: _wideBody(tab, width))),
             ],
           ),
         ),
@@ -117,7 +126,7 @@ class _Home extends ConsumerWidget {
   /// Inside this column rather than spanning both, so the focus ring does not
   /// interleave: Tab is meant to exhaust the sidebar before it enters the
   /// content, and here these are simply the content's first stops.
-  Widget _wideBody(int tab) {
+  Widget _wideBody(int tab, double windowWidth) {
     return Column(
       children: [
         const Padding(
@@ -127,7 +136,10 @@ class _Home extends ConsumerWidget {
         Expanded(
           child: IndexedStack(
             index: tab,
-            children: [for (final tt in _tabs) _ReadableWidth(child: tt.screen)],
+            children: [
+              for (final (index, tt) in _tabs.indexed)
+                _ReadableWidth(maxWidth: _maxWidthOf(index, windowWidth), child: tt.screen),
+            ],
           ),
         ),
       ],
@@ -135,19 +147,23 @@ class _Home extends ConsumerWidget {
   }
 }
 
+double _maxWidthOf(int tab, double windowWidth) =>
+    tab == nowTab && windowWidth >= planBesideBreakpoint ? nowWithPlanMaxWidth : contentMaxWidth;
+
 /// Caps and centres a column of content. The screens keep owning their gutters;
 /// how wide any of them is *allowed* to get is the shell's business, so the
 /// number lives in one place instead of in each screen.
 class _ReadableWidth extends StatelessWidget {
-  const _ReadableWidth({required this.child});
+  const _ReadableWidth({required this.maxWidth, required this.child});
 
+  final double maxWidth;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: contentMaxWidth),
+        constraints: BoxConstraints(maxWidth: maxWidth),
         child: child,
       ),
     );
@@ -197,7 +213,7 @@ class _TabBar extends ConsumerWidget {
                 child: _TabButton(
                   label: _tabs[i].label,
                   active: i == tab,
-                  onTap: () => ref.read(tabProvider.notifier).state = i,
+                  onTap: () => showTab(ref, i),
                 ),
               ),
             // Fixed width, not a fifth Expanded cell. The cells carry no
@@ -331,7 +347,7 @@ class _Sidebar extends ConsumerWidget {
             _TabButton(
               label: _tabs[i].label,
               active: i == tab,
-              onTap: () => ref.read(tabProvider.notifier).state = i,
+              onTap: () => showTab(ref, i),
               leftAligned: true,
             ),
           const Spacer(),

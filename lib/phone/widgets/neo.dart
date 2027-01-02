@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
@@ -257,7 +258,8 @@ class NeoButton extends StatelessWidget {
 }
 
 /// Rebuilds [builder] with the current time — for live elapsed clocks. Ticks
-/// only while mounted.
+/// only while mounted, and on the whole [period] of the clock: what is due at
+/// 12:30 shows at 12:30 whenever the widget was built.
 ///
 /// [period] is a second by default, which is what a `H:MM:SS` clock needs. A
 /// value printed to the minute should pass `Duration(minutes: 1)` instead: an
@@ -294,9 +296,16 @@ class _SecondTickerState extends State<SecondTicker> {
 
   void _start() {
     _timer?.cancel();
-    _timer = Timer.periodic(widget.period, (_) {
-      if (mounted) setState(() {});
+    _timer = Timer(_untilNextTick(), () {
+      if (!mounted) return;
+      setState(() {});
+      _start();
     });
+  }
+
+  Duration _untilNextTick() {
+    final period = widget.period.inMicroseconds;
+    return Duration(microseconds: period - clock.now().microsecondsSinceEpoch % period);
   }
 
   @override
@@ -333,4 +342,125 @@ class NeoSwatch extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A flat tap target inside a box that has controls of its own, with the same
+/// keyboard reach as [NeoPressable].
+class NeoTapArea extends StatefulWidget {
+  const NeoTapArea({super.key, required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<NeoTapArea> createState() => _NeoTapAreaState();
+}
+
+class _NeoTapAreaState extends State<NeoTapArea> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = neo(context);
+    return FocusableActionDetector(
+      mouseCursor: SystemMouseCursors.click,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onTap()),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) => widget.onTap()),
+      },
+      onShowFocusHighlight: (shown) => setState(() => _focused = shown),
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
+          onTap: widget.onTap,
+          behavior: HitTestBehavior.opaque,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              border: _focused ? Border.all(color: t.brand, width: NeoTokens.focusRingWidth) : null,
+            ),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A word that acts, underlined.
+class NeoLink extends StatelessWidget {
+  const NeoLink(this.text, {super.key, required this.onTap});
+
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => NeoTapArea(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+      child: Text(
+        text,
+        style: mono(
+          context,
+          size: 12,
+          weight: FontWeight.w800,
+          spacing: .6,
+        ).copyWith(decoration: TextDecoration.underline, decorationColor: neo(context).ink),
+      ),
+    ),
+  );
+}
+
+/// A box whose border is dashed: something that waits, or is not settled yet.
+class NeoDashedBox extends StatelessWidget {
+  const NeoDashedBox({super.key, required this.child, this.fill, this.padding = EdgeInsets.zero});
+
+  final Widget child;
+  final Color? fill;
+  final EdgeInsets padding;
+
+  static const _width = 2.0;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _DashedBoxPainter(line: neo(context).line, fill: fill, width: _width),
+    child: Padding(padding: padding + const EdgeInsets.all(_width + 1), child: child),
+  );
+}
+
+class _DashedBoxPainter extends CustomPainter {
+  const _DashedBoxPainter({required this.line, required this.fill, required this.width});
+
+  final Color line;
+  final Color? fill;
+  final double width;
+
+  static const _dash = 6.0;
+  static const _gap = 4.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (fill != null) canvas.drawRect(Offset.zero & size, Paint()..color = fill!);
+    final paint = Paint()
+      ..color = line
+      ..strokeWidth = width;
+    final inset = width / 2;
+    for (var x = 0.0; x < size.width; x += _dash + _gap) {
+      final end = math.min(x + _dash, size.width);
+      canvas
+        ..drawLine(Offset(x, inset), Offset(end, inset), paint)
+        ..drawLine(Offset(x, size.height - inset), Offset(end, size.height - inset), paint);
+    }
+    for (var y = 0.0; y < size.height; y += _dash + _gap) {
+      final end = math.min(y + _dash, size.height);
+      canvas
+        ..drawLine(Offset(inset, y), Offset(inset, end), paint)
+        ..drawLine(Offset(size.width - inset, y), Offset(size.width - inset, end), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBoxPainter old) =>
+      old.line != line || old.fill != fill || old.width != width;
 }

@@ -53,14 +53,20 @@ class SyncService {
       // cursor and dirty flags describe that server, not this one.
       await _store.adoptBackend(_backend);
 
+      final records = await _store.pendingRecords();
       var round = await _exchange(
         activities: await _store.pendingActivities(),
         changes: await _store.pendingChanges(),
+        records: records,
       );
       final rounds = [round];
       while (round.more) {
         try {
-          round = await _exchange(activities: const [], changes: const []);
+          round = await _exchange(
+            activities: const [],
+            changes: const [],
+            records: records == null ? null : const [],
+          );
         } on SyncException {
           // The finished rounds are saved, cursor included, and the next sync
           // resumes from there.
@@ -84,14 +90,16 @@ class SyncService {
   Future<_Round> _exchange({
     required List<ActivityDto> activities,
     required List<ChangeDto> changes,
+    required List<RecordDto>? records,
   }) async {
     final cursor = await _store.cursor();
 
     final response = await _transport.exchange(
-      SyncRequest(cursor: cursor, activities: activities, changes: changes),
+      SyncRequest(cursor: cursor, activities: activities, changes: changes, records: records),
     );
 
     final rejected = response.rejected.toSet();
+    final sentRecords = response.records == null ? const <RecordDto>[] : records ?? const [];
 
     // Mark clean only what was not rejected, and only at the version pushed —
     // a row edited while the request was in flight stays dirty and goes next
@@ -107,6 +115,10 @@ class SyncService {
         for (final c in changes)
           if (!rejected.contains(c.syncId)) c.syncId: c.version,
       },
+      recordVersions: {
+        for (final r in sentRecords)
+          if (!rejected.contains(r.syncId)) r.syncId: r.version,
+      },
     );
 
     // Activities first: a change's links reference them, and a link naming an
@@ -118,6 +130,9 @@ class SyncService {
     for (final dto in response.changes) {
       if (await _store.applyRemoteChange(dto)) pulled.add(dto.syncId);
     }
+    for (final dto in response.records ?? const <RecordDto>[]) {
+      if (await _store.applyRemoteRecord(dto)) pulled.add(dto.syncId);
+    }
 
     // Last: an interrupted sync must re-pull rather than skip. Adopting is
     // idempotent, so replaying a page costs nothing; missing one loses data.
@@ -128,15 +143,23 @@ class SyncService {
     // discard the result, and hands any future watcher added without one the
     // rebuild loop back.
     final cursorMoved = response.cursor != cursor;
-    if (cursorMoved) await _store.setCursor(response.cursor);
+    final startsOver = await _startsOver(asked: records != null, answer: response);
+    if (cursorMoved && !startsOver) await _store.setCursor(response.cursor);
 
     return (
-      pushed: activities.length + changes.length - rejected.length,
+      pushed: activities.length + changes.length + sentRecords.length - rejected.length,
       pulled: pulled,
       rejected: rejected.length,
       // A cursor that did not move would ask for the same page again.
-      more: response.hasMore && cursorMoved,
+      more: response.hasMore && cursorMoved && !startsOver,
     );
+  }
+
+  Future<bool> _startsOver({required bool asked, required SyncResponse answer}) async {
+    if (!asked) return false;
+    if (answer.records != null) return _store.startOverIfServerLackedPlans();
+    await _store.rememberServerLacksPlans();
+    return false;
   }
 }
 

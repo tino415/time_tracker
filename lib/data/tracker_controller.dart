@@ -5,6 +5,7 @@ import '../domain/block.dart';
 import '../domain/calendar.dart';
 import '../domain/paused.dart';
 import 'database.dart';
+import 'planned_days.dart';
 import 'providers.dart';
 import 'repositories.dart';
 
@@ -32,17 +33,24 @@ class SwitchOutcome {
 /// write. Screens call this instead of wiring the repositories together
 /// themselves.
 class TrackerController {
-  TrackerController(this._activities, this._changes);
+  TrackerController(this._activities, this._changes, {NextLineSource? plan}) : _plan = plan;
 
   final ActivityRepository _activities;
   final ChangeRepository _changes;
+
+  /// Null where nothing is planned, so no switch takes a line with it.
+  final NextLineSource? _plan;
 
   /// Ids whose return is being written, so a second tap on the same row does not
   /// open a second block before the first has landed.
   final _bringingBack = <String>{};
 
+  /// Lines whose block is being written, for the same reason.
+  final _startingLines = <String>{};
+
   static const _doubleTapWindow = Duration(seconds: 1);
   DateTime? _lastInterrupt;
+  DateTime? _lastLineStart;
 
   /// The normal live action: open a new block tracking [activityId] and mark it
   /// as just-used (recency drives the paste/search autocomplete).
@@ -59,14 +67,94 @@ class TrackerController {
   /// [SwitchOutcome] says when a same-activity split happened, and the caller
   /// offers to undo it. A time threshold was rejected — it guesses, and puts
   /// wall-clock timing into a test.
+  ///
+  /// Picking what the plan has next starts that line.
   Future<SwitchOutcome> switchTo(String activityId, {DateTime? at}) async {
     // Read before the write, and only for the label: an explicit [at] is a
     // deliberate boundary (a split, a retime), never a fumbled tap.
     final splitSameActivity = at == null && await _isTrackingExactly(activityId);
     final now = at ?? DateTime.now();
-    final change = await _changes.switchTo(activityId, at: now);
+    final next = at == null ? await _nextLineOf(activityId, now) : null;
+    final change = await _changes.switchTo(
+      activityId,
+      at: now,
+      opensWith: next == null ? null : BlockOpening.ofLine(next, at: now),
+    );
     await _activities.touchUsed(activityId, now);
     return SwitchOutcome(changeId: change.syncId, splitSameActivity: splitSameActivity);
+  }
+
+  Future<PlanLine?> _nextLineOf(String activityId, DateTime now) async {
+    final next = await _plan?.nextLineAt(now);
+    return next?.activityId == activityId ? next : null;
+  }
+
+  /// Finish what runs and track [line], with its note and its minutes as a plan.
+  Future<void> startLine(PlanLine line) => _openBlockFor(line, pauses: false);
+
+  /// [startLine], leaving what runs waiting under Paused.
+  Future<void> swapWithLine(PlanLine line) => _openBlockFor(line, pauses: true);
+
+  Future<void> _openBlockFor(PlanLine line, {required bool pauses}) async {
+    final tappedAt = clock.now();
+    if (_isDoubleTap(tappedAt, after: _lastLineStart)) return;
+    _lastLineStart = tappedAt;
+    if (!_startingLines.add(line.syncId)) return;
+    try {
+      if (await _isTrackingLine(line)) return;
+      final now = DateTime.now();
+      await _changes.switchTo(
+        line.activityId,
+        at: now,
+        pauses: pauses,
+        opensWith: BlockOpening.ofLine(line, at: now),
+      );
+      await _activities.touchUsed(line.activityId, now);
+    } finally {
+      _startingLines.remove(line.syncId);
+    }
+  }
+
+  /// False for a block of [line] that was renamed to another activity since.
+  Future<bool> _isTrackingLine(PlanLine line) async {
+    final current = await _changes.currentChange();
+    if (current?.planLineId != line.syncId) return false;
+    return (await _changes.activityIdsForChange(current!.syncId)).contains(line.activityId);
+  }
+
+  /// Let the running block be one of the lines just [added], when that is next
+  /// and what the block tracks.
+  Future<void> takeNextForRunningBlock({required Set<String> added}) async {
+    final next = await _plan?.nextLineAt(DateTime.now());
+    final current = await _changes.currentChange();
+    if (next == null || !added.contains(next.syncId)) return;
+    if (current == null) return;
+    final ids = await _changes.activityIdsForChange(current.syncId);
+    if (ids.length != 1) return;
+    final taken = await _takenWithName(current.syncId, ids.single);
+    if (taken != null) await _changes.setOpening(current.syncId, taken);
+  }
+
+  /// What the block takes on when it is named [activityId]: the next line, when
+  /// that is the running block and the next line's activity. The note and the
+  /// plan it has stay, and a line it was started from stays too while the name
+  /// is that line's.
+  Future<BlockOpening?> _takenWithName(String changeId, String activityId) async {
+    final current = await _changes.currentChange();
+    if (current == null || current.syncId != changeId) return null;
+    final ownLineId = current.planLineId;
+    final ownLine = ownLineId == null ? null : await _plan?.lineById(ownLineId);
+    if (ownLine?.activityId == activityId) return null;
+    final next = await _nextLineOf(activityId, DateTime.now());
+    if (next == null) return null;
+
+    final offered = BlockOpening.ofLine(next, at: current.changedAt);
+    final hasNote = current.comment?.isNotEmpty ?? false;
+    return BlockOpening(
+      comment: hasNote ? current.comment : offered.comment,
+      plannedEnd: current.plannedEnd ?? offered.plannedEnd,
+      planLineId: next.syncId,
+    );
   }
 
   /// True when the open block tracks exactly [activityId] and nothing else.
@@ -107,19 +195,17 @@ class TrackerController {
   /// Leave the running block waiting and start an unnamed one, now. A double tap
   /// counts once: the second would leave the unnamed block waiting too.
   Future<void> interrupt() async {
-    if (_isDoubleTap(clock.now())) return;
+    final tappedAt = clock.now();
+    if (_isDoubleTap(tappedAt, after: _lastInterrupt)) return;
+    _lastInterrupt = tappedAt;
     final unsorted = await _activities.ensureUnsorted();
     final now = DateTime.now();
     await _changes.switchTo(unsorted.syncId, at: now, pauses: true);
     await _activities.touchUsed(unsorted.syncId, now);
   }
 
-  bool _isDoubleTap(DateTime tappedAt) {
-    final last = _lastInterrupt;
-    if (last != null && tappedAt.difference(last).abs() < _doubleTapWindow) return true;
-    _lastInterrupt = tappedAt;
-    return false;
-  }
+  bool _isDoubleTap(DateTime tappedAt, {required DateTime? after}) =>
+      after != null && tappedAt.difference(after).abs() < _doubleTapWindow;
 
   /// Start tracking what [paused] tracked, with its note and the minutes it had
   /// left. Does nothing for a block that has been brought back already.
@@ -138,6 +224,7 @@ class TrackerController {
           changeId: id,
           comment: paused.comment,
           plannedEnd: plannedEndIfBroughtBackAt(now, paused),
+          planLineId: stored!.planLineId,
         ),
       );
     } finally {
@@ -165,17 +252,37 @@ class TrackerController {
   /// No special case for "already running": that opens a new block, exactly as
   /// re-picking on Now does, because a second block is how a different note gets
   /// attached to the same work.
-  Future<void> resumeBlock(Block block) =>
-      isPaused(block) ? bringBack(block) : _startSetOf(block, at: DateTime.now());
+  Future<void> resumeBlock(Block block) async {
+    if (isPaused(block)) return bringBack(block);
+    final now = DateTime.now();
+    final next = block.activities.length == 1
+        ? await _nextLineOf(block.activities.single.syncId, now)
+        : null;
+    await _startSetOf(
+      block,
+      at: now,
+      opensWith: next == null ? null : BlockOpening.ofLine(next, at: now),
+    );
+  }
 
-  Future<void> _startSetOf(Block block, {required DateTime at, BroughtBack? bringsBack}) async {
+  Future<void> _startSetOf(
+    Block block, {
+    required DateTime at,
+    BlockOpening? opensWith,
+    BroughtBack? bringsBack,
+  }) async {
     final ids = [for (final a in block.activities) a.syncId];
     if (ids.isEmpty) return;
 
     // The first activity opens the boundary; the rest join it. There is no
     // "switch to a set" primitive, and inventing one here would duplicate what
     // tagging already does.
-    final change = await _changes.switchTo(ids.first, at: at, bringsBack: bringsBack);
+    final change = await _changes.switchTo(
+      ids.first,
+      at: at,
+      opensWith: opensWith,
+      bringsBack: bringsBack,
+    );
     for (final id in ids.skip(1)) {
       await _changes.addActivityToChange(change.syncId, id);
     }
@@ -212,7 +319,13 @@ class TrackerController {
 
   /// Swap one activity on [block] for another, leaving the rest of the set.
   Future<void> retagActivity(Block block, String from, String to) async {
-    await _changes.replaceActivityInChange(block.change.syncId, from, to);
+    final becomesOne = block.activities.length == 1;
+    await _changes.replaceActivityInChange(
+      block.change.syncId,
+      from,
+      to,
+      takes: becomesOne ? await _takenWithName(block.change.syncId, to) : null,
+    );
     await _activities.touchUsed(to, DateTime.now());
   }
 
@@ -223,7 +336,11 @@ class TrackerController {
   /// Not a switch — no new boundary — so the elapsed time, including the seconds
   /// spent choosing, belongs to the activity finally picked.
   Future<void> assignBlock(String changeId, String activityId) async {
-    await _changes.setChangeActivity(changeId, activityId);
+    await _changes.setChangeActivity(
+      changeId,
+      activityId,
+      takes: await _takenWithName(changeId, activityId),
+    );
     await _activities.touchUsed(activityId, DateTime.now());
   }
 
@@ -291,6 +408,9 @@ class TrackerController {
   /// Refuses a point that would leave a half shorter than [minBlock] (including
   /// a block too short to split at all), so the split always yields two real
   /// blocks.
+  ///
+  /// The running block keeps its plan line and its planned end in the second half
+  /// while that tracks the line's activity; anything else is a start of its own.
   Future<void> splitBlock({
     required Block block,
     required DateTime at,
@@ -304,7 +424,22 @@ class TrackerController {
     if (upper.isBefore(lower)) return;
     if (at.isBefore(lower) || at.isAfter(upper)) return;
 
-    await switchTo(activityId, at: at);
+    await _changes.switchTo(
+      activityId,
+      at: at,
+      opensWith: block.isOpen ? await _openingOfSecondHalf(block, activityId, at) : null,
+    );
+    await _activities.touchUsed(activityId, at);
+  }
+
+  Future<BlockOpening?> _openingOfSecondHalf(Block block, String activityId, DateTime at) async {
+    final lineId = block.change.planLineId;
+    final line = lineId == null ? null : await _plan?.lineById(lineId);
+    if (line?.activityId == activityId) {
+      return BlockOpening(plannedEnd: block.change.plannedEnd, planLineId: lineId);
+    }
+    final next = await _nextLineOf(activityId, DateTime.now());
+    return next == null ? null : BlockOpening.ofLine(next, at: at);
   }
 
   /// Merge a block into the one before it by deleting the boundary that opens
@@ -323,5 +458,6 @@ final trackerControllerProvider = Provider<TrackerController>((ref) {
   return TrackerController(
     ref.watch(activityRepositoryProvider),
     ref.watch(changeRepositoryProvider),
+    plan: ref.watch(nextLineSourceProvider),
   );
 });

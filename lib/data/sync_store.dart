@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../domain/sync_protocol.dart';
 import 'database.dart';
+import 'plan_records.dart';
 
 /// Database access for the sync engine: what still needs pushing, how to adopt
 /// what came back, and where the cursor is.
@@ -29,6 +30,7 @@ class SyncStore {
   static const _peerAcceptsMergeKey = 'peer_accepts_merge';
   static const _peerAcceptsPauseKey = 'peer_accepts_pause';
   static const _plansOnlyHereKey = 'plans_only_here';
+  static const _serverLacksPlansKey = 'server_lacks_plans';
 
   /// The sync token, or null when this device has not joined an account.
   ///
@@ -71,8 +73,8 @@ class SyncStore {
   /// instead, and needs its own ordering rule there. A version gives it the same
   /// one the rest of the data model uses: newest wins.
   ///
-  /// It never reaches the server. [SyncRequest] carries a cursor, activities and
-  /// changes and has no field for anything else, so `sync_meta` is structurally
+  /// It never reaches the server. [SyncRequest] carries a cursor, activities,
+  /// changes and records and has no field for anything else, so `sync_meta` is structurally
   /// local — the isolation is by construction rather than by a rule someone has
   /// to remember, which is why the token has always lived here too.
   ///
@@ -145,6 +147,8 @@ class SyncStore {
       await _db
           .update(_db.activityChanges)
           .write(const ActivityChangesCompanion(dirty: Value(true)));
+      await _db.update(_db.planLines).write(const PlanLinesCompanion(dirty: Value(true)));
+      await _db.update(_db.routines).write(const RoutinesCompanion(dirty: Value(true)));
       await (_db.delete(_db.syncMeta)..where((t) => t.key.equals(_cursorKey))).go();
       await _db
           .into(_db.syncMeta)
@@ -216,6 +220,35 @@ class SyncStore {
         .insertOnConflictUpdate(SyncMetaCompanion.insert(key: _cursorKey, value: cursor));
   }
 
+  /// The server answered without records: it keeps neither the lines nor which
+  /// line a block was started from, and its cursor passes by both.
+  Future<void> rememberServerLacksPlans() async {
+    if (await _serverLacksPlans()) return;
+    await _db
+        .into(_db.syncMeta)
+        .insertOnConflictUpdate(SyncMetaCompanion.insert(key: _serverLacksPlansKey, value: '1'));
+  }
+
+  /// The server answered with records. When it had none before, the next sync
+  /// sends the blocks started from a line again and reads from the start.
+  /// Returns whether that is so.
+  Future<bool> startOverIfServerLackedPlans() => _db.transaction(() async {
+    if (!await _serverLacksPlans()) return false;
+    await (_db.update(_db.activityChanges)..where((t) => t.planLineId.isNotNull())).write(
+      const ActivityChangesCompanion(dirty: Value(true)),
+    );
+    await (_db.delete(
+      _db.syncMeta,
+    )..where((t) => t.key.isIn([_serverLacksPlansKey, _cursorKey]))).go();
+    return true;
+  });
+
+  Future<bool> _serverLacksPlans() async =>
+      await (_db.select(
+        _db.syncMeta,
+      )..where((t) => t.key.equals(_serverLacksPlansKey))).getSingleOrNull() !=
+      null;
+
   /// Local rows the server has not accepted yet.
   Future<List<ActivityDto>> pendingActivities() async {
     final rows = await (_db.select(_db.activities)..where((t) => t.dirty.equals(true))).get();
@@ -234,11 +267,20 @@ class SyncStore {
           plannedEnd: r.plannedEnd,
           namesPlan: pushesPlans || plansOnlyHere.contains(r.syncId),
           paused: r.paused,
+          planLineId: r.planLineId,
           version: r.version,
           deletedAt: r.deletedAt,
           activityIds: await _activityIdsFor(r.syncId),
         ),
     ];
+  }
+
+  /// Null on the watch, which has the plan from the phone and not from the server.
+  Future<List<RecordDto>?> pendingRecords() async {
+    if (!pushesPlans) return null;
+    final lines = await (_db.select(_db.planLines)..where((t) => t.dirty.equals(true))).get();
+    final routines = await (_db.select(_db.routines)..where((t) => t.dirty.equals(true))).get();
+    return [...lines.map(recordOfLine), ...routines.map(recordOfRoutine)];
   }
 
   /// Clear the dirty flag for rows the server accepted — but only if the row has
@@ -248,6 +290,7 @@ class SyncStore {
   Future<void> markSynced({
     required Map<String, int> activityVersions,
     required Map<String, int> changeVersions,
+    Map<String, int> recordVersions = const {},
   }) async {
     await _db.transaction(() async {
       for (final entry in activityVersions.entries) {
@@ -255,12 +298,23 @@ class SyncStore {
               ..where((t) => t.syncId.equals(entry.key) & t.version.equals(entry.value)))
             .write(const ActivitiesCompanion(dirty: Value(false)));
       }
+      final unchangedSincePushed = <String>{};
       for (final entry in changeVersions.entries) {
-        await (_db.update(_db.activityChanges)
-              ..where((t) => t.syncId.equals(entry.key) & t.version.equals(entry.value)))
-            .write(const ActivityChangesCompanion(dirty: Value(false)));
+        final cleaned =
+            await (_db.update(_db.activityChanges)
+                  ..where((t) => t.syncId.equals(entry.key) & t.version.equals(entry.value)))
+                .write(const ActivityChangesCompanion(dirty: Value(false)));
+        if (cleaned > 0) unchangedSincePushed.add(entry.key);
       }
-      await leavePlansToOthers(changeVersions.keys);
+      for (final entry in recordVersions.entries) {
+        await (_db.update(_db.planLines)
+              ..where((t) => t.syncId.equals(entry.key) & t.version.equals(entry.value)))
+            .write(const PlanLinesCompanion(dirty: Value(false)));
+        await (_db.update(_db.routines)
+              ..where((t) => t.syncId.equals(entry.key) & t.version.equals(entry.value)))
+            .write(const RoutinesCompanion(dirty: Value(false)));
+      }
+      await leavePlansToOthers(unchangedSincePushed);
     });
   }
 
@@ -358,6 +412,7 @@ class SyncStore {
               comment: Value(dto.comment),
               plannedEnd: dto.namesPlan ? Value(dto.plannedEnd) : const Value.absent(),
               paused: dto.paused == null ? const Value.absent() : Value(dto.paused),
+              planLineId: Value.absentIfNull(dto.planLineId),
               version: Value(dto.version),
               deletedAt: Value(dto.deletedAt),
               dirty: const Value(false),
@@ -390,6 +445,44 @@ class SyncStore {
       return true;
     });
   }
+
+  /// Adopt a remote line or routine if it wins under [decideIncoming]. Returns
+  /// whether it was taken. A kind this app does not know is passed by.
+  Future<bool> applyRemoteRecord(RecordDto dto) => _db.transaction(
+    () => switch (dto.kind) {
+      lineRecordKind => _applyLine(dto, lineFromRecord(dto)),
+      routineRecordKind => _applyRoutine(dto, routineFromRecord(dto)),
+      _ => Future.value(false),
+    },
+  );
+
+  Future<bool> _applyLine(RecordDto dto, PlanLinesCompanion? incoming) async {
+    if (incoming == null) return false;
+    final local = await (_db.select(
+      _db.planLines,
+    )..where((t) => t.syncId.equals(dto.syncId))).getSingleOrNull();
+    if (local != null && _keepsLocal(local.version, local.dirty, dto)) return false;
+    await _db.into(_db.planLines).insertOnConflictUpdate(incoming);
+    return true;
+  }
+
+  Future<bool> _applyRoutine(RecordDto dto, RoutinesCompanion? incoming) async {
+    if (incoming == null) return false;
+    final local = await (_db.select(
+      _db.routines,
+    )..where((t) => t.syncId.equals(dto.syncId))).getSingleOrNull();
+    if (local != null && _keepsLocal(local.version, local.dirty, dto)) return false;
+    await _db.into(_db.routines).insertOnConflictUpdate(incoming);
+    return true;
+  }
+
+  bool _keepsLocal(int localVersion, bool localDirty, RecordDto dto) =>
+      decideIncoming(
+        localVersion: localVersion,
+        remoteVersion: dto.version,
+        localDirty: localDirty,
+      ) ==
+      SyncDecision.keep;
 
   Future<List<String>> _activityIdsFor(String changeId) async {
     final rows = await (_db.select(

@@ -751,6 +751,17 @@ class $ActivityChangesTable extends ActivityChanges
       'CHECK ("paused" IN (0, 1))',
     ),
   );
+  static const VerificationMeta _planLineIdMeta = const VerificationMeta(
+    'planLineId',
+  );
+  @override
+  late final GeneratedColumn<String> planLineId = GeneratedColumn<String>(
+    'plan_line_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _versionMeta = const VerificationMeta(
     'version',
   );
@@ -794,6 +805,7 @@ class $ActivityChangesTable extends ActivityChanges
     comment,
     plannedEnd,
     paused,
+    planLineId,
     version,
     deletedAt,
     dirty,
@@ -828,6 +840,15 @@ class $ActivityChangesTable extends ActivityChanges
       context.handle(
         _pausedMeta,
         paused.isAcceptableOrUnknown(data['paused']!, _pausedMeta),
+      );
+    }
+    if (data.containsKey('plan_line_id')) {
+      context.handle(
+        _planLineIdMeta,
+        planLineId.isAcceptableOrUnknown(
+          data['plan_line_id']!,
+          _planLineIdMeta,
+        ),
       );
     }
     if (data.containsKey('version')) {
@@ -881,6 +902,10 @@ class $ActivityChangesTable extends ActivityChanges
         DriftSqlType.bool,
         data['${effectivePrefix}paused'],
       ),
+      planLineId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plan_line_id'],
+      ),
       version: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}version'],
@@ -922,6 +947,10 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
   /// Whether the block waits to be brought back, or null when no device has
   /// said, which a sync must not mistake for "no".
   final bool? paused;
+
+  /// The [PlanLines] row this block was started from, which that row's state is
+  /// read back out of.
+  final String? planLineId;
   final int version;
   final DateTime? deletedAt;
 
@@ -933,6 +962,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     this.comment,
     this.plannedEnd,
     this.paused,
+    this.planLineId,
     required this.version,
     this.deletedAt,
     required this.dirty,
@@ -957,6 +987,9 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     if (!nullToAbsent || paused != null) {
       map['paused'] = Variable<bool>(paused);
     }
+    if (!nullToAbsent || planLineId != null) {
+      map['plan_line_id'] = Variable<String>(planLineId);
+    }
     map['version'] = Variable<int>(version);
     if (!nullToAbsent || deletedAt != null) {
       map['deleted_at'] = Variable<DateTime>(deletedAt);
@@ -978,6 +1011,9 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       paused: paused == null && nullToAbsent
           ? const Value.absent()
           : Value(paused),
+      planLineId: planLineId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(planLineId),
       version: Value(version),
       deletedAt: deletedAt == null && nullToAbsent
           ? const Value.absent()
@@ -997,6 +1033,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       comment: serializer.fromJson<String?>(json['comment']),
       plannedEnd: serializer.fromJson<DateTime?>(json['plannedEnd']),
       paused: serializer.fromJson<bool?>(json['paused']),
+      planLineId: serializer.fromJson<String?>(json['planLineId']),
       version: serializer.fromJson<int>(json['version']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       dirty: serializer.fromJson<bool>(json['dirty']),
@@ -1011,6 +1048,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
       'comment': serializer.toJson<String?>(comment),
       'plannedEnd': serializer.toJson<DateTime?>(plannedEnd),
       'paused': serializer.toJson<bool?>(paused),
+      'planLineId': serializer.toJson<String?>(planLineId),
       'version': serializer.toJson<int>(version),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'dirty': serializer.toJson<bool>(dirty),
@@ -1023,6 +1061,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     Value<String?> comment = const Value.absent(),
     Value<DateTime?> plannedEnd = const Value.absent(),
     Value<bool?> paused = const Value.absent(),
+    Value<String?> planLineId = const Value.absent(),
     int? version,
     Value<DateTime?> deletedAt = const Value.absent(),
     bool? dirty,
@@ -1032,6 +1071,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     comment: comment.present ? comment.value : this.comment,
     plannedEnd: plannedEnd.present ? plannedEnd.value : this.plannedEnd,
     paused: paused.present ? paused.value : this.paused,
+    planLineId: planLineId.present ? planLineId.value : this.planLineId,
     version: version ?? this.version,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
     dirty: dirty ?? this.dirty,
@@ -1045,6 +1085,9 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
           ? data.plannedEnd.value
           : this.plannedEnd,
       paused: data.paused.present ? data.paused.value : this.paused,
+      planLineId: data.planLineId.present
+          ? data.planLineId.value
+          : this.planLineId,
       version: data.version.present ? data.version.value : this.version,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       dirty: data.dirty.present ? data.dirty.value : this.dirty,
@@ -1059,6 +1102,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
           ..write('comment: $comment, ')
           ..write('plannedEnd: $plannedEnd, ')
           ..write('paused: $paused, ')
+          ..write('planLineId: $planLineId, ')
           ..write('version: $version, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('dirty: $dirty')
@@ -1073,6 +1117,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
     comment,
     plannedEnd,
     paused,
+    planLineId,
     version,
     deletedAt,
     dirty,
@@ -1086,6 +1131,7 @@ class ActivityChange extends DataClass implements Insertable<ActivityChange> {
           other.comment == this.comment &&
           other.plannedEnd == this.plannedEnd &&
           other.paused == this.paused &&
+          other.planLineId == this.planLineId &&
           other.version == this.version &&
           other.deletedAt == this.deletedAt &&
           other.dirty == this.dirty);
@@ -1097,6 +1143,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
   final Value<String?> comment;
   final Value<DateTime?> plannedEnd;
   final Value<bool?> paused;
+  final Value<String?> planLineId;
   final Value<int> version;
   final Value<DateTime?> deletedAt;
   final Value<bool> dirty;
@@ -1107,6 +1154,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     this.comment = const Value.absent(),
     this.plannedEnd = const Value.absent(),
     this.paused = const Value.absent(),
+    this.planLineId = const Value.absent(),
     this.version = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.dirty = const Value.absent(),
@@ -1118,6 +1166,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     this.comment = const Value.absent(),
     this.plannedEnd = const Value.absent(),
     this.paused = const Value.absent(),
+    this.planLineId = const Value.absent(),
     this.version = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.dirty = const Value.absent(),
@@ -1130,6 +1179,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     Expression<String>? comment,
     Expression<int>? plannedEnd,
     Expression<bool>? paused,
+    Expression<String>? planLineId,
     Expression<int>? version,
     Expression<DateTime>? deletedAt,
     Expression<bool>? dirty,
@@ -1141,6 +1191,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
       if (comment != null) 'comment': comment,
       if (plannedEnd != null) 'planned_end': plannedEnd,
       if (paused != null) 'paused': paused,
+      if (planLineId != null) 'plan_line_id': planLineId,
       if (version != null) 'version': version,
       if (deletedAt != null) 'deleted_at': deletedAt,
       if (dirty != null) 'dirty': dirty,
@@ -1154,6 +1205,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     Value<String?>? comment,
     Value<DateTime?>? plannedEnd,
     Value<bool?>? paused,
+    Value<String?>? planLineId,
     Value<int>? version,
     Value<DateTime?>? deletedAt,
     Value<bool>? dirty,
@@ -1165,6 +1217,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
       comment: comment ?? this.comment,
       plannedEnd: plannedEnd ?? this.plannedEnd,
       paused: paused ?? this.paused,
+      planLineId: planLineId ?? this.planLineId,
       version: version ?? this.version,
       deletedAt: deletedAt ?? this.deletedAt,
       dirty: dirty ?? this.dirty,
@@ -1194,6 +1247,9 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
     if (paused.present) {
       map['paused'] = Variable<bool>(paused.value);
     }
+    if (planLineId.present) {
+      map['plan_line_id'] = Variable<String>(planLineId.value);
+    }
     if (version.present) {
       map['version'] = Variable<int>(version.value);
     }
@@ -1217,6 +1273,7 @@ class ActivityChangesCompanion extends UpdateCompanion<ActivityChange> {
           ..write('comment: $comment, ')
           ..write('plannedEnd: $plannedEnd, ')
           ..write('paused: $paused, ')
+          ..write('planLineId: $planLineId, ')
           ..write('version: $version, ')
           ..write('deletedAt: $deletedAt, ')
           ..write('dirty: $dirty, ')
@@ -1460,6 +1517,1141 @@ class ActivityChangeActivitiesCompanion
     return (StringBuffer('ActivityChangeActivitiesCompanion(')
           ..write('activityChangeId: $activityChangeId, ')
           ..write('activityId: $activityId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PlanLinesTable extends PlanLines
+    with TableInfo<$PlanLinesTable, PlanLine> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlanLinesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
+  @override
+  late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
+    'sync_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _dayMeta = const VerificationMeta('day');
+  @override
+  late final GeneratedColumn<String> day = GeneratedColumn<String>(
+    'day',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<double> position = GeneratedColumn<double>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _activityIdMeta = const VerificationMeta(
+    'activityId',
+  );
+  @override
+  late final GeneratedColumn<String> activityId = GeneratedColumn<String>(
+    'activity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _minutesMeta = const VerificationMeta(
+    'minutes',
+  );
+  @override
+  late final GeneratedColumn<int> minutes = GeneratedColumn<int>(
+    'minutes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _startsAtMeta = const VerificationMeta(
+    'startsAt',
+  );
+  @override
+  late final GeneratedColumn<int> startsAt = GeneratedColumn<int>(
+    'starts_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _routineRunMeta = const VerificationMeta(
+    'routineRun',
+  );
+  @override
+  late final GeneratedColumn<String> routineRun = GeneratedColumn<String>(
+    'routine_run',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _routineNameMeta = const VerificationMeta(
+    'routineName',
+  );
+  @override
+  late final GeneratedColumn<String> routineName = GeneratedColumn<String>(
+    'routine_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _dirtyMeta = const VerificationMeta('dirty');
+  @override
+  late final GeneratedColumn<bool> dirty = GeneratedColumn<bool>(
+    'dirty',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("dirty" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    syncId,
+    day,
+    position,
+    activityId,
+    note,
+    minutes,
+    startsAt,
+    routineRun,
+    routineName,
+    version,
+    deletedAt,
+    dirty,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'plan_lines';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PlanLine> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('sync_id')) {
+      context.handle(
+        _syncIdMeta,
+        syncId.isAcceptableOrUnknown(data['sync_id']!, _syncIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_syncIdMeta);
+    }
+    if (data.containsKey('day')) {
+      context.handle(
+        _dayMeta,
+        day.isAcceptableOrUnknown(data['day']!, _dayMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dayMeta);
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMeta);
+    }
+    if (data.containsKey('activity_id')) {
+      context.handle(
+        _activityIdMeta,
+        activityId.isAcceptableOrUnknown(data['activity_id']!, _activityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_activityIdMeta);
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('minutes')) {
+      context.handle(
+        _minutesMeta,
+        minutes.isAcceptableOrUnknown(data['minutes']!, _minutesMeta),
+      );
+    }
+    if (data.containsKey('starts_at')) {
+      context.handle(
+        _startsAtMeta,
+        startsAt.isAcceptableOrUnknown(data['starts_at']!, _startsAtMeta),
+      );
+    }
+    if (data.containsKey('routine_run')) {
+      context.handle(
+        _routineRunMeta,
+        routineRun.isAcceptableOrUnknown(data['routine_run']!, _routineRunMeta),
+      );
+    }
+    if (data.containsKey('routine_name')) {
+      context.handle(
+        _routineNameMeta,
+        routineName.isAcceptableOrUnknown(
+          data['routine_name']!,
+          _routineNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('dirty')) {
+      context.handle(
+        _dirtyMeta,
+        dirty.isAcceptableOrUnknown(data['dirty']!, _dirtyMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {syncId};
+  @override
+  PlanLine map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PlanLine(
+      syncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_id'],
+      )!,
+      day: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}day'],
+      )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}position'],
+      )!,
+      activityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}activity_id'],
+      )!,
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      ),
+      minutes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}minutes'],
+      ),
+      startsAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}starts_at'],
+      ),
+      routineRun: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}routine_run'],
+      ),
+      routineName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}routine_name'],
+      ),
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      dirty: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}dirty'],
+      )!,
+    );
+  }
+
+  @override
+  $PlanLinesTable createAlias(String alias) {
+    return $PlanLinesTable(attachedDatabase, alias);
+  }
+}
+
+class PlanLine extends DataClass implements Insertable<PlanLine> {
+  final String syncId;
+
+  /// `YYYY-MM-DD`, the day that begins at 04:00 on that date.
+  final String day;
+  final double position;
+
+  /// No foreign key: a line can arrive before its activity.
+  final String activityId;
+  final String? note;
+  final int? minutes;
+
+  /// Minute of the day it is fixed to; before 04:00 it is the night that ends
+  /// [day].
+  final int? startsAt;
+
+  /// Shared by the lines one routine added together.
+  final String? routineRun;
+  final String? routineName;
+  final int version;
+  final DateTime? deletedAt;
+
+  /// See [Activities.dirty].
+  final bool dirty;
+  const PlanLine({
+    required this.syncId,
+    required this.day,
+    required this.position,
+    required this.activityId,
+    this.note,
+    this.minutes,
+    this.startsAt,
+    this.routineRun,
+    this.routineName,
+    required this.version,
+    this.deletedAt,
+    required this.dirty,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['sync_id'] = Variable<String>(syncId);
+    map['day'] = Variable<String>(day);
+    map['position'] = Variable<double>(position);
+    map['activity_id'] = Variable<String>(activityId);
+    if (!nullToAbsent || note != null) {
+      map['note'] = Variable<String>(note);
+    }
+    if (!nullToAbsent || minutes != null) {
+      map['minutes'] = Variable<int>(minutes);
+    }
+    if (!nullToAbsent || startsAt != null) {
+      map['starts_at'] = Variable<int>(startsAt);
+    }
+    if (!nullToAbsent || routineRun != null) {
+      map['routine_run'] = Variable<String>(routineRun);
+    }
+    if (!nullToAbsent || routineName != null) {
+      map['routine_name'] = Variable<String>(routineName);
+    }
+    map['version'] = Variable<int>(version);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt);
+    }
+    map['dirty'] = Variable<bool>(dirty);
+    return map;
+  }
+
+  PlanLinesCompanion toCompanion(bool nullToAbsent) {
+    return PlanLinesCompanion(
+      syncId: Value(syncId),
+      day: Value(day),
+      position: Value(position),
+      activityId: Value(activityId),
+      note: note == null && nullToAbsent ? const Value.absent() : Value(note),
+      minutes: minutes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(minutes),
+      startsAt: startsAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(startsAt),
+      routineRun: routineRun == null && nullToAbsent
+          ? const Value.absent()
+          : Value(routineRun),
+      routineName: routineName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(routineName),
+      version: Value(version),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      dirty: Value(dirty),
+    );
+  }
+
+  factory PlanLine.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PlanLine(
+      syncId: serializer.fromJson<String>(json['syncId']),
+      day: serializer.fromJson<String>(json['day']),
+      position: serializer.fromJson<double>(json['position']),
+      activityId: serializer.fromJson<String>(json['activityId']),
+      note: serializer.fromJson<String?>(json['note']),
+      minutes: serializer.fromJson<int?>(json['minutes']),
+      startsAt: serializer.fromJson<int?>(json['startsAt']),
+      routineRun: serializer.fromJson<String?>(json['routineRun']),
+      routineName: serializer.fromJson<String?>(json['routineName']),
+      version: serializer.fromJson<int>(json['version']),
+      deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
+      dirty: serializer.fromJson<bool>(json['dirty']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'syncId': serializer.toJson<String>(syncId),
+      'day': serializer.toJson<String>(day),
+      'position': serializer.toJson<double>(position),
+      'activityId': serializer.toJson<String>(activityId),
+      'note': serializer.toJson<String?>(note),
+      'minutes': serializer.toJson<int?>(minutes),
+      'startsAt': serializer.toJson<int?>(startsAt),
+      'routineRun': serializer.toJson<String?>(routineRun),
+      'routineName': serializer.toJson<String?>(routineName),
+      'version': serializer.toJson<int>(version),
+      'deletedAt': serializer.toJson<DateTime?>(deletedAt),
+      'dirty': serializer.toJson<bool>(dirty),
+    };
+  }
+
+  PlanLine copyWith({
+    String? syncId,
+    String? day,
+    double? position,
+    String? activityId,
+    Value<String?> note = const Value.absent(),
+    Value<int?> minutes = const Value.absent(),
+    Value<int?> startsAt = const Value.absent(),
+    Value<String?> routineRun = const Value.absent(),
+    Value<String?> routineName = const Value.absent(),
+    int? version,
+    Value<DateTime?> deletedAt = const Value.absent(),
+    bool? dirty,
+  }) => PlanLine(
+    syncId: syncId ?? this.syncId,
+    day: day ?? this.day,
+    position: position ?? this.position,
+    activityId: activityId ?? this.activityId,
+    note: note.present ? note.value : this.note,
+    minutes: minutes.present ? minutes.value : this.minutes,
+    startsAt: startsAt.present ? startsAt.value : this.startsAt,
+    routineRun: routineRun.present ? routineRun.value : this.routineRun,
+    routineName: routineName.present ? routineName.value : this.routineName,
+    version: version ?? this.version,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    dirty: dirty ?? this.dirty,
+  );
+  PlanLine copyWithCompanion(PlanLinesCompanion data) {
+    return PlanLine(
+      syncId: data.syncId.present ? data.syncId.value : this.syncId,
+      day: data.day.present ? data.day.value : this.day,
+      position: data.position.present ? data.position.value : this.position,
+      activityId: data.activityId.present
+          ? data.activityId.value
+          : this.activityId,
+      note: data.note.present ? data.note.value : this.note,
+      minutes: data.minutes.present ? data.minutes.value : this.minutes,
+      startsAt: data.startsAt.present ? data.startsAt.value : this.startsAt,
+      routineRun: data.routineRun.present
+          ? data.routineRun.value
+          : this.routineRun,
+      routineName: data.routineName.present
+          ? data.routineName.value
+          : this.routineName,
+      version: data.version.present ? data.version.value : this.version,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      dirty: data.dirty.present ? data.dirty.value : this.dirty,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlanLine(')
+          ..write('syncId: $syncId, ')
+          ..write('day: $day, ')
+          ..write('position: $position, ')
+          ..write('activityId: $activityId, ')
+          ..write('note: $note, ')
+          ..write('minutes: $minutes, ')
+          ..write('startsAt: $startsAt, ')
+          ..write('routineRun: $routineRun, ')
+          ..write('routineName: $routineName, ')
+          ..write('version: $version, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('dirty: $dirty')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    syncId,
+    day,
+    position,
+    activityId,
+    note,
+    minutes,
+    startsAt,
+    routineRun,
+    routineName,
+    version,
+    deletedAt,
+    dirty,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PlanLine &&
+          other.syncId == this.syncId &&
+          other.day == this.day &&
+          other.position == this.position &&
+          other.activityId == this.activityId &&
+          other.note == this.note &&
+          other.minutes == this.minutes &&
+          other.startsAt == this.startsAt &&
+          other.routineRun == this.routineRun &&
+          other.routineName == this.routineName &&
+          other.version == this.version &&
+          other.deletedAt == this.deletedAt &&
+          other.dirty == this.dirty);
+}
+
+class PlanLinesCompanion extends UpdateCompanion<PlanLine> {
+  final Value<String> syncId;
+  final Value<String> day;
+  final Value<double> position;
+  final Value<String> activityId;
+  final Value<String?> note;
+  final Value<int?> minutes;
+  final Value<int?> startsAt;
+  final Value<String?> routineRun;
+  final Value<String?> routineName;
+  final Value<int> version;
+  final Value<DateTime?> deletedAt;
+  final Value<bool> dirty;
+  final Value<int> rowid;
+  const PlanLinesCompanion({
+    this.syncId = const Value.absent(),
+    this.day = const Value.absent(),
+    this.position = const Value.absent(),
+    this.activityId = const Value.absent(),
+    this.note = const Value.absent(),
+    this.minutes = const Value.absent(),
+    this.startsAt = const Value.absent(),
+    this.routineRun = const Value.absent(),
+    this.routineName = const Value.absent(),
+    this.version = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.dirty = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PlanLinesCompanion.insert({
+    required String syncId,
+    required String day,
+    required double position,
+    required String activityId,
+    this.note = const Value.absent(),
+    this.minutes = const Value.absent(),
+    this.startsAt = const Value.absent(),
+    this.routineRun = const Value.absent(),
+    this.routineName = const Value.absent(),
+    this.version = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.dirty = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : syncId = Value(syncId),
+       day = Value(day),
+       position = Value(position),
+       activityId = Value(activityId);
+  static Insertable<PlanLine> custom({
+    Expression<String>? syncId,
+    Expression<String>? day,
+    Expression<double>? position,
+    Expression<String>? activityId,
+    Expression<String>? note,
+    Expression<int>? minutes,
+    Expression<int>? startsAt,
+    Expression<String>? routineRun,
+    Expression<String>? routineName,
+    Expression<int>? version,
+    Expression<DateTime>? deletedAt,
+    Expression<bool>? dirty,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (syncId != null) 'sync_id': syncId,
+      if (day != null) 'day': day,
+      if (position != null) 'position': position,
+      if (activityId != null) 'activity_id': activityId,
+      if (note != null) 'note': note,
+      if (minutes != null) 'minutes': minutes,
+      if (startsAt != null) 'starts_at': startsAt,
+      if (routineRun != null) 'routine_run': routineRun,
+      if (routineName != null) 'routine_name': routineName,
+      if (version != null) 'version': version,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (dirty != null) 'dirty': dirty,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PlanLinesCompanion copyWith({
+    Value<String>? syncId,
+    Value<String>? day,
+    Value<double>? position,
+    Value<String>? activityId,
+    Value<String?>? note,
+    Value<int?>? minutes,
+    Value<int?>? startsAt,
+    Value<String?>? routineRun,
+    Value<String?>? routineName,
+    Value<int>? version,
+    Value<DateTime?>? deletedAt,
+    Value<bool>? dirty,
+    Value<int>? rowid,
+  }) {
+    return PlanLinesCompanion(
+      syncId: syncId ?? this.syncId,
+      day: day ?? this.day,
+      position: position ?? this.position,
+      activityId: activityId ?? this.activityId,
+      note: note ?? this.note,
+      minutes: minutes ?? this.minutes,
+      startsAt: startsAt ?? this.startsAt,
+      routineRun: routineRun ?? this.routineRun,
+      routineName: routineName ?? this.routineName,
+      version: version ?? this.version,
+      deletedAt: deletedAt ?? this.deletedAt,
+      dirty: dirty ?? this.dirty,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (syncId.present) {
+      map['sync_id'] = Variable<String>(syncId.value);
+    }
+    if (day.present) {
+      map['day'] = Variable<String>(day.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<double>(position.value);
+    }
+    if (activityId.present) {
+      map['activity_id'] = Variable<String>(activityId.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (minutes.present) {
+      map['minutes'] = Variable<int>(minutes.value);
+    }
+    if (startsAt.present) {
+      map['starts_at'] = Variable<int>(startsAt.value);
+    }
+    if (routineRun.present) {
+      map['routine_run'] = Variable<String>(routineRun.value);
+    }
+    if (routineName.present) {
+      map['routine_name'] = Variable<String>(routineName.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
+    if (dirty.present) {
+      map['dirty'] = Variable<bool>(dirty.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlanLinesCompanion(')
+          ..write('syncId: $syncId, ')
+          ..write('day: $day, ')
+          ..write('position: $position, ')
+          ..write('activityId: $activityId, ')
+          ..write('note: $note, ')
+          ..write('minutes: $minutes, ')
+          ..write('startsAt: $startsAt, ')
+          ..write('routineRun: $routineRun, ')
+          ..write('routineName: $routineName, ')
+          ..write('version: $version, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('dirty: $dirty, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $RoutinesTable extends Routines with TableInfo<$RoutinesTable, Routine> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $RoutinesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
+  @override
+  late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
+    'sync_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<List<RoutineStep>, String> steps =
+      GeneratedColumn<String>(
+        'steps',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<List<RoutineStep>>($RoutinesTable.$convertersteps);
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _dirtyMeta = const VerificationMeta('dirty');
+  @override
+  late final GeneratedColumn<bool> dirty = GeneratedColumn<bool>(
+    'dirty',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("dirty" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    syncId,
+    name,
+    steps,
+    version,
+    deletedAt,
+    dirty,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'routines';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<Routine> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('sync_id')) {
+      context.handle(
+        _syncIdMeta,
+        syncId.isAcceptableOrUnknown(data['sync_id']!, _syncIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_syncIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    if (data.containsKey('dirty')) {
+      context.handle(
+        _dirtyMeta,
+        dirty.isAcceptableOrUnknown(data['dirty']!, _dirtyMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {syncId};
+  @override
+  Routine map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return Routine(
+      syncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      steps: $RoutinesTable.$convertersteps.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}steps'],
+        )!,
+      ),
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}deleted_at'],
+      ),
+      dirty: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}dirty'],
+      )!,
+    );
+  }
+
+  @override
+  $RoutinesTable createAlias(String alias) {
+    return $RoutinesTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<List<RoutineStep>, String> $convertersteps =
+      const RoutineStepListConverter();
+}
+
+class Routine extends DataClass implements Insertable<Routine> {
+  final String syncId;
+  final String name;
+  final List<RoutineStep> steps;
+  final int version;
+  final DateTime? deletedAt;
+
+  /// See [Activities.dirty].
+  final bool dirty;
+  const Routine({
+    required this.syncId,
+    required this.name,
+    required this.steps,
+    required this.version,
+    this.deletedAt,
+    required this.dirty,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['sync_id'] = Variable<String>(syncId);
+    map['name'] = Variable<String>(name);
+    {
+      map['steps'] = Variable<String>(
+        $RoutinesTable.$convertersteps.toSql(steps),
+      );
+    }
+    map['version'] = Variable<int>(version);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt);
+    }
+    map['dirty'] = Variable<bool>(dirty);
+    return map;
+  }
+
+  RoutinesCompanion toCompanion(bool nullToAbsent) {
+    return RoutinesCompanion(
+      syncId: Value(syncId),
+      name: Value(name),
+      steps: Value(steps),
+      version: Value(version),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+      dirty: Value(dirty),
+    );
+  }
+
+  factory Routine.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return Routine(
+      syncId: serializer.fromJson<String>(json['syncId']),
+      name: serializer.fromJson<String>(json['name']),
+      steps: serializer.fromJson<List<RoutineStep>>(json['steps']),
+      version: serializer.fromJson<int>(json['version']),
+      deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
+      dirty: serializer.fromJson<bool>(json['dirty']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'syncId': serializer.toJson<String>(syncId),
+      'name': serializer.toJson<String>(name),
+      'steps': serializer.toJson<List<RoutineStep>>(steps),
+      'version': serializer.toJson<int>(version),
+      'deletedAt': serializer.toJson<DateTime?>(deletedAt),
+      'dirty': serializer.toJson<bool>(dirty),
+    };
+  }
+
+  Routine copyWith({
+    String? syncId,
+    String? name,
+    List<RoutineStep>? steps,
+    int? version,
+    Value<DateTime?> deletedAt = const Value.absent(),
+    bool? dirty,
+  }) => Routine(
+    syncId: syncId ?? this.syncId,
+    name: name ?? this.name,
+    steps: steps ?? this.steps,
+    version: version ?? this.version,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+    dirty: dirty ?? this.dirty,
+  );
+  Routine copyWithCompanion(RoutinesCompanion data) {
+    return Routine(
+      syncId: data.syncId.present ? data.syncId.value : this.syncId,
+      name: data.name.present ? data.name.value : this.name,
+      steps: data.steps.present ? data.steps.value : this.steps,
+      version: data.version.present ? data.version.value : this.version,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+      dirty: data.dirty.present ? data.dirty.value : this.dirty,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('Routine(')
+          ..write('syncId: $syncId, ')
+          ..write('name: $name, ')
+          ..write('steps: $steps, ')
+          ..write('version: $version, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('dirty: $dirty')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(syncId, name, steps, version, deletedAt, dirty);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is Routine &&
+          other.syncId == this.syncId &&
+          other.name == this.name &&
+          other.steps == this.steps &&
+          other.version == this.version &&
+          other.deletedAt == this.deletedAt &&
+          other.dirty == this.dirty);
+}
+
+class RoutinesCompanion extends UpdateCompanion<Routine> {
+  final Value<String> syncId;
+  final Value<String> name;
+  final Value<List<RoutineStep>> steps;
+  final Value<int> version;
+  final Value<DateTime?> deletedAt;
+  final Value<bool> dirty;
+  final Value<int> rowid;
+  const RoutinesCompanion({
+    this.syncId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.steps = const Value.absent(),
+    this.version = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.dirty = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  RoutinesCompanion.insert({
+    required String syncId,
+    required String name,
+    required List<RoutineStep> steps,
+    this.version = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.dirty = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : syncId = Value(syncId),
+       name = Value(name),
+       steps = Value(steps);
+  static Insertable<Routine> custom({
+    Expression<String>? syncId,
+    Expression<String>? name,
+    Expression<String>? steps,
+    Expression<int>? version,
+    Expression<DateTime>? deletedAt,
+    Expression<bool>? dirty,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (syncId != null) 'sync_id': syncId,
+      if (name != null) 'name': name,
+      if (steps != null) 'steps': steps,
+      if (version != null) 'version': version,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (dirty != null) 'dirty': dirty,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  RoutinesCompanion copyWith({
+    Value<String>? syncId,
+    Value<String>? name,
+    Value<List<RoutineStep>>? steps,
+    Value<int>? version,
+    Value<DateTime?>? deletedAt,
+    Value<bool>? dirty,
+    Value<int>? rowid,
+  }) {
+    return RoutinesCompanion(
+      syncId: syncId ?? this.syncId,
+      name: name ?? this.name,
+      steps: steps ?? this.steps,
+      version: version ?? this.version,
+      deletedAt: deletedAt ?? this.deletedAt,
+      dirty: dirty ?? this.dirty,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (syncId.present) {
+      map['sync_id'] = Variable<String>(syncId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (steps.present) {
+      map['steps'] = Variable<String>(
+        $RoutinesTable.$convertersteps.toSql(steps.value),
+      );
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
+    if (dirty.present) {
+      map['dirty'] = Variable<bool>(dirty.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RoutinesCompanion(')
+          ..write('syncId: $syncId, ')
+          ..write('name: $name, ')
+          ..write('steps: $steps, ')
+          ..write('version: $version, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('dirty: $dirty, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1991,6 +3183,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $ActivityChangeActivitiesTable activityChangeActivities =
       $ActivityChangeActivitiesTable(this);
+  late final $PlanLinesTable planLines = $PlanLinesTable(this);
+  late final $RoutinesTable routines = $RoutinesTable(this);
   late final $SyncMetaTable syncMeta = $SyncMetaTable(this);
   late final $WearOutboxTable wearOutbox = $WearOutboxTable(this);
   @override
@@ -2001,6 +3195,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     activities,
     activityChanges,
     activityChangeActivities,
+    planLines,
+    routines,
     syncMeta,
     wearOutbox,
   ];
@@ -2593,6 +3789,7 @@ typedef $$ActivityChangesTableCreateCompanionBuilder =
       Value<String?> comment,
       Value<DateTime?> plannedEnd,
       Value<bool?> paused,
+      Value<String?> planLineId,
       Value<int> version,
       Value<DateTime?> deletedAt,
       Value<bool> dirty,
@@ -2605,6 +3802,7 @@ typedef $$ActivityChangesTableUpdateCompanionBuilder =
       Value<String?> comment,
       Value<DateTime?> plannedEnd,
       Value<bool?> paused,
+      Value<String?> planLineId,
       Value<int> version,
       Value<DateTime?> deletedAt,
       Value<bool> dirty,
@@ -2689,6 +3887,11 @@ class $$ActivityChangesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get planLineId => $composableBuilder(
+    column: $table.planLineId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get version => $composableBuilder(
     column: $table.version,
     builder: (column) => ColumnFilters(column),
@@ -2766,6 +3969,11 @@ class $$ActivityChangesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get planLineId => $composableBuilder(
+    column: $table.planLineId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get version => $composableBuilder(
     column: $table.version,
     builder: (column) => ColumnOrderings(column),
@@ -2808,6 +4016,11 @@ class $$ActivityChangesTableAnnotationComposer
 
   GeneratedColumn<bool> get paused =>
       $composableBuilder(column: $table.paused, builder: (column) => column);
+
+  GeneratedColumn<String> get planLineId => $composableBuilder(
+    column: $table.planLineId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get version =>
       $composableBuilder(column: $table.version, builder: (column) => column);
@@ -2881,6 +4094,7 @@ class $$ActivityChangesTableTableManager
                 Value<String?> comment = const Value.absent(),
                 Value<DateTime?> plannedEnd = const Value.absent(),
                 Value<bool?> paused = const Value.absent(),
+                Value<String?> planLineId = const Value.absent(),
                 Value<int> version = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
@@ -2891,6 +4105,7 @@ class $$ActivityChangesTableTableManager
                 comment: comment,
                 plannedEnd: plannedEnd,
                 paused: paused,
+                planLineId: planLineId,
                 version: version,
                 deletedAt: deletedAt,
                 dirty: dirty,
@@ -2903,6 +4118,7 @@ class $$ActivityChangesTableTableManager
                 Value<String?> comment = const Value.absent(),
                 Value<DateTime?> plannedEnd = const Value.absent(),
                 Value<bool?> paused = const Value.absent(),
+                Value<String?> planLineId = const Value.absent(),
                 Value<int> version = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
                 Value<bool> dirty = const Value.absent(),
@@ -2913,6 +4129,7 @@ class $$ActivityChangesTableTableManager
                 comment: comment,
                 plannedEnd: plannedEnd,
                 paused: paused,
+                planLineId: planLineId,
                 version: version,
                 deletedAt: deletedAt,
                 dirty: dirty,
@@ -3353,6 +4570,553 @@ typedef $$ActivityChangeActivitiesTableProcessedTableManager =
       ActivityChangeActivity,
       PrefetchHooks Function({bool activityChangeId, bool activityId})
     >;
+typedef $$PlanLinesTableCreateCompanionBuilder =
+    PlanLinesCompanion Function({
+      required String syncId,
+      required String day,
+      required double position,
+      required String activityId,
+      Value<String?> note,
+      Value<int?> minutes,
+      Value<int?> startsAt,
+      Value<String?> routineRun,
+      Value<String?> routineName,
+      Value<int> version,
+      Value<DateTime?> deletedAt,
+      Value<bool> dirty,
+      Value<int> rowid,
+    });
+typedef $$PlanLinesTableUpdateCompanionBuilder =
+    PlanLinesCompanion Function({
+      Value<String> syncId,
+      Value<String> day,
+      Value<double> position,
+      Value<String> activityId,
+      Value<String?> note,
+      Value<int?> minutes,
+      Value<int?> startsAt,
+      Value<String?> routineRun,
+      Value<String?> routineName,
+      Value<int> version,
+      Value<DateTime?> deletedAt,
+      Value<bool> dirty,
+      Value<int> rowid,
+    });
+
+class $$PlanLinesTableFilterComposer
+    extends Composer<_$AppDatabase, $PlanLinesTable> {
+  $$PlanLinesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get day => $composableBuilder(
+    column: $table.day,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get activityId => $composableBuilder(
+    column: $table.activityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get minutes => $composableBuilder(
+    column: $table.minutes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startsAt => $composableBuilder(
+    column: $table.startsAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get routineRun => $composableBuilder(
+    column: $table.routineRun,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get routineName => $composableBuilder(
+    column: $table.routineName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get dirty => $composableBuilder(
+    column: $table.dirty,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PlanLinesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PlanLinesTable> {
+  $$PlanLinesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get day => $composableBuilder(
+    column: $table.day,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get activityId => $composableBuilder(
+    column: $table.activityId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get minutes => $composableBuilder(
+    column: $table.minutes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startsAt => $composableBuilder(
+    column: $table.startsAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get routineRun => $composableBuilder(
+    column: $table.routineRun,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get routineName => $composableBuilder(
+    column: $table.routineName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get dirty => $composableBuilder(
+    column: $table.dirty,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PlanLinesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PlanLinesTable> {
+  $$PlanLinesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get syncId =>
+      $composableBuilder(column: $table.syncId, builder: (column) => column);
+
+  GeneratedColumn<String> get day =>
+      $composableBuilder(column: $table.day, builder: (column) => column);
+
+  GeneratedColumn<double> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<String> get activityId => $composableBuilder(
+    column: $table.activityId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<int> get minutes =>
+      $composableBuilder(column: $table.minutes, builder: (column) => column);
+
+  GeneratedColumn<int> get startsAt =>
+      $composableBuilder(column: $table.startsAt, builder: (column) => column);
+
+  GeneratedColumn<String> get routineRun => $composableBuilder(
+    column: $table.routineRun,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get routineName => $composableBuilder(
+    column: $table.routineName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get dirty =>
+      $composableBuilder(column: $table.dirty, builder: (column) => column);
+}
+
+class $$PlanLinesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PlanLinesTable,
+          PlanLine,
+          $$PlanLinesTableFilterComposer,
+          $$PlanLinesTableOrderingComposer,
+          $$PlanLinesTableAnnotationComposer,
+          $$PlanLinesTableCreateCompanionBuilder,
+          $$PlanLinesTableUpdateCompanionBuilder,
+          (PlanLine, BaseReferences<_$AppDatabase, $PlanLinesTable, PlanLine>),
+          PlanLine,
+          PrefetchHooks Function()
+        > {
+  $$PlanLinesTableTableManager(_$AppDatabase db, $PlanLinesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlanLinesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PlanLinesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PlanLinesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> syncId = const Value.absent(),
+                Value<String> day = const Value.absent(),
+                Value<double> position = const Value.absent(),
+                Value<String> activityId = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<int?> minutes = const Value.absent(),
+                Value<int?> startsAt = const Value.absent(),
+                Value<String?> routineRun = const Value.absent(),
+                Value<String?> routineName = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<bool> dirty = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlanLinesCompanion(
+                syncId: syncId,
+                day: day,
+                position: position,
+                activityId: activityId,
+                note: note,
+                minutes: minutes,
+                startsAt: startsAt,
+                routineRun: routineRun,
+                routineName: routineName,
+                version: version,
+                deletedAt: deletedAt,
+                dirty: dirty,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String syncId,
+                required String day,
+                required double position,
+                required String activityId,
+                Value<String?> note = const Value.absent(),
+                Value<int?> minutes = const Value.absent(),
+                Value<int?> startsAt = const Value.absent(),
+                Value<String?> routineRun = const Value.absent(),
+                Value<String?> routineName = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<bool> dirty = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PlanLinesCompanion.insert(
+                syncId: syncId,
+                day: day,
+                position: position,
+                activityId: activityId,
+                note: note,
+                minutes: minutes,
+                startsAt: startsAt,
+                routineRun: routineRun,
+                routineName: routineName,
+                version: version,
+                deletedAt: deletedAt,
+                dirty: dirty,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PlanLinesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PlanLinesTable,
+      PlanLine,
+      $$PlanLinesTableFilterComposer,
+      $$PlanLinesTableOrderingComposer,
+      $$PlanLinesTableAnnotationComposer,
+      $$PlanLinesTableCreateCompanionBuilder,
+      $$PlanLinesTableUpdateCompanionBuilder,
+      (PlanLine, BaseReferences<_$AppDatabase, $PlanLinesTable, PlanLine>),
+      PlanLine,
+      PrefetchHooks Function()
+    >;
+typedef $$RoutinesTableCreateCompanionBuilder =
+    RoutinesCompanion Function({
+      required String syncId,
+      required String name,
+      required List<RoutineStep> steps,
+      Value<int> version,
+      Value<DateTime?> deletedAt,
+      Value<bool> dirty,
+      Value<int> rowid,
+    });
+typedef $$RoutinesTableUpdateCompanionBuilder =
+    RoutinesCompanion Function({
+      Value<String> syncId,
+      Value<String> name,
+      Value<List<RoutineStep>> steps,
+      Value<int> version,
+      Value<DateTime?> deletedAt,
+      Value<bool> dirty,
+      Value<int> rowid,
+    });
+
+class $$RoutinesTableFilterComposer
+    extends Composer<_$AppDatabase, $RoutinesTable> {
+  $$RoutinesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<List<RoutineStep>, List<RoutineStep>, String>
+  get steps => $composableBuilder(
+    column: $table.steps,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get dirty => $composableBuilder(
+    column: $table.dirty,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$RoutinesTableOrderingComposer
+    extends Composer<_$AppDatabase, $RoutinesTable> {
+  $$RoutinesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get steps => $composableBuilder(
+    column: $table.steps,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+    column: $table.deletedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get dirty => $composableBuilder(
+    column: $table.dirty,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$RoutinesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $RoutinesTable> {
+  $$RoutinesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get syncId =>
+      $composableBuilder(column: $table.syncId, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<List<RoutineStep>, String> get steps =>
+      $composableBuilder(column: $table.steps, builder: (column) => column);
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get dirty =>
+      $composableBuilder(column: $table.dirty, builder: (column) => column);
+}
+
+class $$RoutinesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $RoutinesTable,
+          Routine,
+          $$RoutinesTableFilterComposer,
+          $$RoutinesTableOrderingComposer,
+          $$RoutinesTableAnnotationComposer,
+          $$RoutinesTableCreateCompanionBuilder,
+          $$RoutinesTableUpdateCompanionBuilder,
+          (Routine, BaseReferences<_$AppDatabase, $RoutinesTable, Routine>),
+          Routine,
+          PrefetchHooks Function()
+        > {
+  $$RoutinesTableTableManager(_$AppDatabase db, $RoutinesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$RoutinesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$RoutinesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$RoutinesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> syncId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<List<RoutineStep>> steps = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<bool> dirty = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RoutinesCompanion(
+                syncId: syncId,
+                name: name,
+                steps: steps,
+                version: version,
+                deletedAt: deletedAt,
+                dirty: dirty,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String syncId,
+                required String name,
+                required List<RoutineStep> steps,
+                Value<int> version = const Value.absent(),
+                Value<DateTime?> deletedAt = const Value.absent(),
+                Value<bool> dirty = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RoutinesCompanion.insert(
+                syncId: syncId,
+                name: name,
+                steps: steps,
+                version: version,
+                deletedAt: deletedAt,
+                dirty: dirty,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$RoutinesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $RoutinesTable,
+      Routine,
+      $$RoutinesTableFilterComposer,
+      $$RoutinesTableOrderingComposer,
+      $$RoutinesTableAnnotationComposer,
+      $$RoutinesTableCreateCompanionBuilder,
+      $$RoutinesTableUpdateCompanionBuilder,
+      (Routine, BaseReferences<_$AppDatabase, $RoutinesTable, Routine>),
+      Routine,
+      PrefetchHooks Function()
+    >;
 typedef $$SyncMetaTableCreateCompanionBuilder =
     SyncMetaCompanion Function({
       required String key,
@@ -3682,6 +5446,10 @@ class $AppDatabaseManager {
         _db,
         _db.activityChangeActivities,
       );
+  $$PlanLinesTableTableManager get planLines =>
+      $$PlanLinesTableTableManager(_db, _db.planLines);
+  $$RoutinesTableTableManager get routines =>
+      $$RoutinesTableTableManager(_db, _db.routines);
   $$SyncMetaTableTableManager get syncMeta =>
       $$SyncMetaTableTableManager(_db, _db.syncMeta);
   $$WearOutboxTableTableManager get wearOutbox =>

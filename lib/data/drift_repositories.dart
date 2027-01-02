@@ -289,13 +289,21 @@ class DriftChangeRepository implements ChangeRepository {
   }
 
   @override
-  Future<List<ActivityChange>> loadChanges({int? limit}) {
+  Future<List<ActivityChange>> loadChanges({int? limit, DateTime? since}) {
     final query = _db.select(_db.activityChanges)
       ..where((t) => t.deletedAt.isNull())
       ..orderBy([(t) => OrderingTerm.desc(t.changedAt), (t) => OrderingTerm.desc(t.syncId)]);
+    if (since != null) {
+      query.where((t) => t.changedAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch));
+    }
     if (limit != null) query.limit(limit);
     return query.get();
   }
+
+  @override
+  Future<List<ActivityChange>> loadChangesOfLines(Iterable<String> lineIds) => (_db.select(
+    _db.activityChanges,
+  )..where((t) => t.deletedAt.isNull() & t.planLineId.isIn(lineIds))).get();
 
   @override
   Stream<void> changeWrites() => _db.tableUpdates(TableUpdateQuery.onTable(_db.activityChanges));
@@ -383,6 +391,7 @@ class DriftChangeRepository implements ChangeRepository {
     required String changeSyncId,
     required String activityId,
     required int version,
+    BlockOpening? takes,
   }) {
     return _db.transaction(() async {
       final existing = await changeById(changeSyncId);
@@ -394,7 +403,7 @@ class DriftChangeRepository implements ChangeRepository {
       if (activity == null) return _keepOwnAnswerOver(version, changeSyncId);
 
       await (_db.update(_db.activityChanges)..where((t) => t.syncId.equals(changeSyncId))).write(
-        ActivityChangesCompanion(version: Value(version), dirty: _unpushed),
+        _patchOf(takes).copyWith(version: Value(version), dirty: _unpushed),
       );
       // Re-pointing replaces the whole set, like assignBlock: a corrected block
       // tracks the one activity named, not that one plus whatever was there.
@@ -443,10 +452,12 @@ class DriftChangeRepository implements ChangeRepository {
     String activityId, {
     DateTime? at,
     bool pauses = false,
+    BlockOpening? opensWith,
     BroughtBack? bringsBack,
   }) async {
     return _db.transaction(() async {
       final when = at ?? DateTime.now();
+      final opening = bringsBack ?? opensWith;
       if (pauses) await _pauseTheBlockClosedAt(when);
       if (bringsBack != null) await _endPause(bringsBack.changeId);
       final change = await _db
@@ -455,8 +466,9 @@ class DriftChangeRepository implements ChangeRepository {
             ActivityChangesCompanion.insert(
               syncId: _uuid.v4(),
               changedAt: when,
-              comment: Value(bringsBack?.comment),
-              plannedEnd: Value(bringsBack?.plannedEnd),
+              comment: Value(opening?.comment),
+              plannedEnd: Value(opening?.plannedEnd),
+              planLineId: Value(opening?.planLineId),
             ),
           );
       await _db
@@ -675,6 +687,7 @@ class DriftChangeRepository implements ChangeRepository {
     bool pauses = false,
     String? resumes,
     DateTime? plannedEnd,
+    String? planLineId,
   }) async {
     return _db.transaction(() async {
       final existing = await (_db.select(
@@ -691,6 +704,7 @@ class DriftChangeRepository implements ChangeRepository {
       )..where((t) => t.syncId.equals(activityId))).getSingleOrNull();
       if (activity == null) return false;
 
+      final resumed = resumes == null ? null : await changeById(resumes);
       if (pauses) await _pauseTheBlockClosedAt(at);
       if (resumes != null) await _endPause(resumes);
       await _db
@@ -701,6 +715,7 @@ class DriftChangeRepository implements ChangeRepository {
               changedAt: at,
               comment: Value(comment),
               plannedEnd: Value(plannedEnd),
+              planLineId: Value(planLineId ?? resumed?.planLineId),
             ),
           );
       await _db
@@ -794,7 +809,12 @@ class DriftChangeRepository implements ChangeRepository {
   }
 
   @override
-  Future<void> replaceActivityInChange(String changeId, String from, String to) async {
+  Future<void> replaceActivityInChange(
+    String changeId,
+    String from,
+    String to, {
+    BlockOpening? takes,
+  }) async {
     await _db.transaction(() async {
       final links = await (_db.select(
         _db.activityChangeActivities,
@@ -819,12 +839,12 @@ class DriftChangeRepository implements ChangeRepository {
             mode: InsertMode.insertOrIgnore,
           );
       // The set is part of the change for sync — same rule as everywhere else.
-      await _bump(changeId, const ActivityChangesCompanion());
+      await _bump(changeId, _patchOf(takes));
     });
   }
 
   @override
-  Future<void> setChangeActivity(String changeId, String activityId) async {
+  Future<void> setChangeActivity(String changeId, String activityId, {BlockOpening? takes}) async {
     await _db.transaction(() async {
       final change = await (_db.select(
         _db.activityChanges,
@@ -850,9 +870,21 @@ class DriftChangeRepository implements ChangeRepository {
 
       // The set is part of the change for sync purposes, so re-pointing it has
       // to bump the change's version or the edit would never leave the device.
-      await _bump(changeId, const ActivityChangesCompanion());
+      await _bump(changeId, _patchOf(takes));
     });
   }
+
+  @override
+  Future<void> setOpening(String changeId, BlockOpening opening) =>
+      _bump(changeId, _patchOf(opening));
+
+  ActivityChangesCompanion _patchOf(BlockOpening? opening) => opening == null
+      ? const ActivityChangesCompanion()
+      : ActivityChangesCompanion(
+          comment: Value(opening.comment),
+          plannedEnd: Value(opening.plannedEnd),
+          planLineId: Value(opening.planLineId),
+        );
 
   @override
   Future<void> setPlannedEnd(String changeId, DateTime? plannedEnd) =>

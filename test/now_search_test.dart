@@ -43,7 +43,7 @@ Future<void> _oneRunning(AppDatabase db) async {
   await DriftChangeRepository(db).switchTo(a.syncId);
 }
 
-Finder get _field => inScreen(NowScreen, find.byType(DottedField));
+Finder get _field => find.byKey(const ValueKey('quick-switch'));
 
 /// The band's own border: the decorated Container closest around the field.
 Border _bandBorder(WidgetTester tester) =>
@@ -56,7 +56,7 @@ Border _bandBorder(WidgetTester tester) =>
         as Border;
 
 Future<void> _type(WidgetTester tester, String text) async {
-  await tester.enterText(inScreen(NowScreen, find.byType(TextField)), text);
+  await tester.enterText(find.descendant(of: _field, matching: find.byType(TextField)), text);
   await tester.pump();
 }
 

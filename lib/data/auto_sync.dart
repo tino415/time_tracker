@@ -97,13 +97,14 @@ final autoSyncProvider = Provider<AutoSyncService?>((ref) {
   final sync = ref.watch(syncServiceProvider);
   if (sync == null) return null;
 
-  // Both streams: an edit to an activity (rename, colour, bookmark) and an edit
-  // to the timeline (a switch, a retimed boundary) are equally worth sending.
+  // An edit to an activity (rename, colour, bookmark), to the timeline (a switch,
+  // a retimed boundary) and to the plan are equally worth sending.
   final service = AutoSyncService(
     sync: sync,
     localChanges: StreamGroup.merge([
       ref.watch(activityRepositoryProvider).watchActivities(),
       ref.watch(changeRepositoryProvider).changeWrites(),
+      ref.watch(planRepositoryProvider).planWrites(),
     ]),
   );
   ref.onDispose(service.dispose);

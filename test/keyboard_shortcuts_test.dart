@@ -22,18 +22,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/manual_sync.dart';
 import 'package:time_tracker/data/providers.dart';
 import 'package:time_tracker/data/sync_service.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/sync_transport.dart';
+import 'package:time_tracker/domain/plan_day.dart';
+import 'package:time_tracker/domain/routine_step.dart';
 import 'package:time_tracker/domain/sync_protocol.dart';
 import 'package:time_tracker/domain/unsorted.dart';
 import 'package:time_tracker/phone/phone_app.dart';
 import 'package:time_tracker/phone/screens/activities_screen.dart';
 import 'package:time_tracker/phone/screens/calendar_screen.dart';
 import 'package:time_tracker/phone/screens/now_screen.dart';
+import 'package:time_tracker/phone/screens/plan_screen.dart';
 import 'package:time_tracker/phone/screens/reports_screen.dart';
 import 'package:time_tracker/phone/screens/timeline_screen.dart';
 import 'package:time_tracker/phone/breakpoints.dart';
@@ -176,7 +180,7 @@ Future<void> _edit(
 /// `skipOffstage: false` is required: the tabs are an IndexedStack, so the Now
 /// screen stays built but off-stage while another tab is showing.
 Finder _searchField() => find.descendant(
-  of: find.byType(DottedField, skipOffstage: false),
+  of: find.byKey(const ValueKey('quick-switch'), skipOffstage: false),
   matching: find.byType(TextField, skipOffstage: false),
 );
 
@@ -738,6 +742,90 @@ void main() {
       await _press(tester, PhysicalKeyboardKey.keyB, LogicalKeyboardKey.keyB);
 
       expect(await db.select(db.activityChanges).get(), isEmpty);
+
+      await disposeApp(tester);
+    });
+  });
+
+  group('the plan', () {
+    const narrow = Size(700, 800);
+
+    /// Deep work runs, and Reading is the only line of today.
+    Future<void> seedReadingPlanned(AppDatabase db) async {
+      await _seedPair(db);
+      final activities = await DriftActivityRepository(db).loadActivities();
+      final reading = activities.firstWhere((a) => a.name == _other);
+      await DriftPlanRepository(db).addLines(
+        day: planDayOf(DateTime.now()),
+        steps: [RoutineStep(activityId: reading.syncId, minutes: 30)],
+      );
+    }
+
+    Future<bool> runsThePlannedLine(AppDatabase db) async {
+      final line = (await DriftPlanRepository(db).loadLines()).single;
+      return (await DriftChangeRepository(db).currentChange())!.planLineId == line.syncId;
+    }
+
+    testWidgets('N starts Next, from the plan page too', (tester) async {
+      final db = await bootApp(tester, viewport: narrow, seed: seedReadingPlanned);
+      await _go(tester, PhysicalKeyboardKey.keyP, LogicalKeyboardKey.keyP);
+      expect(find.byType(PlanScreen), findsOneWidget);
+
+      await _press(tester, PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN, shift: true);
+
+      expect(await runsThePlannedLine(db), isTrue);
+      expect(await DriftChangeRepository(db).loadPausedBlocks(), isEmpty);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('w swaps with Next, and the old work waits', (tester) async {
+      final db = await bootApp(tester, viewport: _desktop, seed: seedReadingPlanned);
+
+      await _press(tester, PhysicalKeyboardKey.keyW, LogicalKeyboardKey.keyW);
+
+      expect(await runsThePlannedLine(db), isTrue);
+      expect(await DriftChangeRepository(db).loadPausedBlocks(), hasLength(1));
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('w with nothing running and N with nothing planned do nothing', (tester) async {
+      final db = await bootApp(
+        tester,
+        viewport: _desktop,
+        seed: (db) async {
+          await seedReadingPlanned(db);
+          await db.delete(db.activityChangeActivities).go();
+        },
+      );
+
+      await _press(tester, PhysicalKeyboardKey.keyW, LogicalKeyboardKey.keyW);
+      await DriftPlanRepository(
+        db,
+      ).dropLines([(await DriftPlanRepository(db).loadLines()).single.syncId]);
+      await settle(tester);
+      await _press(tester, PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN, shift: true);
+
+      expect(await DriftChangeRepository(db).loadChanges(), hasLength(1));
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('g p opens the plan from another tab, g n and S leave it', (tester) async {
+      await bootApp(tester, viewport: narrow, seed: seedReadingPlanned);
+      await _go(tester, PhysicalKeyboardKey.keyT, LogicalKeyboardKey.keyT);
+
+      await _go(tester, PhysicalKeyboardKey.keyP, LogicalKeyboardKey.keyP);
+      expect(find.byType(PlanScreen), findsOneWidget);
+
+      await _go(tester, PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN);
+      expect(find.byType(PlanScreen), findsNothing);
+
+      await _go(tester, PhysicalKeyboardKey.keyP, LogicalKeyboardKey.keyP);
+      await _press(tester, PhysicalKeyboardKey.keyS, LogicalKeyboardKey.keyS, shift: true);
+      expect(find.byType(PlanScreen), findsNothing);
+      expect(tester.widget<TextField>(_searchField()).focusNode!.hasFocus, isTrue);
 
       await disposeApp(tester);
     });

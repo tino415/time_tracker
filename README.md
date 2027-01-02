@@ -8,6 +8,13 @@ a boundary, and the blocks you see on the timeline are *derived* from consecutiv
 boundaries. Editing a block is therefore editing a boundary — which is why one
 drag in the calendar retimes two blocks at once.
 
+The **plan** of a day is a list of lines: an activity, and if wanted its minutes,
+a fixed time and a note. The first one that still waits is *Next*. A line holds no
+state: the block started from it carries the line's id, and whether the line runs,
+is paused or is done is read back out of those blocks. A day begins at 04:00, so
+work past midnight belongs to the evening before. A **routine** is a saved list
+whose steps are added to a day as ordinary lines.
+
 ## Commands
 
 ```
@@ -130,8 +137,8 @@ lib/
   data/        Drift schema, repositories, TrackerController, storage probe,
                sync (service, store, account, transport, auto), the Wear bridge and
                the alert of a planned block
-  domain/      Pure logic: block derivation, reporting, calendar geometry, CSV,
-               task paste, and the sync and Wear protocols
+  domain/      Pure logic: block derivation, the plan of a day, reporting, calendar
+               geometry, CSV, task paste, and the sync and Wear protocols
   phone/       The phone/web shell: screens + neobrutalist widget kit
   watch/       Wear OS shell
   theme/       NeoTokens design tokens

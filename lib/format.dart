@@ -38,6 +38,11 @@ String formatSpan(Duration d) {
   return formatDurationHm(d);
 }
 
+/// `4h`, `1h 20m` or `20m`: a planned length, which is round more often than a
+/// tracked one and reads better without its `00m`.
+String formatPlannedSpan(Duration d) =>
+    d.inHours > 0 && d.inMinutes % 60 == 0 ? '${d.inHours}h' : formatDurationHm(d);
+
 /// `H:MM:SS` live elapsed clock for the "Now" hero card.
 String formatElapsedClock(Duration d) {
   if (d.isNegative) d = Duration.zero;
@@ -89,6 +94,12 @@ const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 /// fixed by the week being shown.
 String formatWeekdayDay(DateTime d) => '${_weekdays[d.weekday - 1].toUpperCase()} ${d.day}';
 
+/// `Tue` for the last six days, `29/12` for a day further back.
+String formatDayName(DateTime day, DateTime today) =>
+    day.isAfter(DateTime(today.year, today.month, today.day - 7))
+    ? _weekdays[day.weekday - 1]
+    : '${day.day}/${day.month}';
+
 /// Readable local timestamp: `14:05` today, `Mon 14:05` back through the last
 /// six days, `5/9 14:05` beyond that. The weekday form stops where it stops
 /// being an answer — a week or more back it names the wrong-looking day, and a
@@ -98,8 +109,5 @@ String formatTimestamp(DateTime t, DateTime now) {
   final day = DateTime(t.year, t.month, t.day);
   final today = DateTime(now.year, now.month, now.day);
   if (day == today) return hm;
-  if (day.isAfter(DateTime(today.year, today.month, today.day - 7))) {
-    return '${_weekdays[t.weekday - 1]} $hm';
-  }
-  return '${t.day}/${t.month} $hm';
+  return '${formatDayName(day, today)} $hm';
 }

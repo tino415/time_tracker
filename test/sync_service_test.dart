@@ -4,32 +4,41 @@
 // Two devices are modelled as two databases talking to one fake server — which
 // is the only way to test convergence, the property the whole design exists for.
 
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/repositories.dart';
 import 'package:time_tracker/data/sync_service.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/sync_transport.dart';
+import 'package:time_tracker/domain/routine_step.dart';
 import 'package:time_tracker/domain/sync_protocol.dart';
 import 'package:time_tracker/domain/unsorted.dart';
 
 /// An in-memory twin of worker/src/index.js: same acceptance rule, same shared
-/// `seq` order across both tables, same "echo the push back" behaviour.
+/// `seq` order across its tables, same "echo the push back" behaviour.
 class FakeServer implements SyncTransport {
-  FakeServer({this.pageSize});
+  FakeServer({this.pageSize, this.knowsRecords = true});
 
   /// The Worker's MAX_PAGE; null sends every row in one page.
   final int? pageSize;
 
+  /// False for a Worker from before the plan.
+  bool knowsRecords;
+
   final activities = <String, ActivityDto>{};
   final changes = <String, ChangeDto>{};
+  final records = <String, RecordDto>{};
   final _seq = <String, int>{};
   int _next = 1;
 
   int exchanges = 0;
+  final requests = <SyncRequest>[];
   int claims = 0;
 
   /// Set to make the next exchange fail, as an unreachable network would.
@@ -47,6 +56,7 @@ class FakeServer implements SyncTransport {
   @override
   Future<SyncResponse> exchange(SyncRequest request) async {
     exchanges++;
+    requests.add(request);
     if (offline || exchanges >= (offlineFromExchange ?? exchanges + 1)) {
       throw const SyncException('unreachable');
     }
@@ -75,6 +85,19 @@ class FakeServer implements SyncTransport {
       _seq[dto.syncId] = _next++;
     }
 
+    final readsRecords = knowsRecords && request.records != null;
+    for (final dto in readsRecords ? request.records! : const <RecordDto>[]) {
+      final stored = records[dto.syncId];
+      if (stored != null &&
+          !acceptsPush(storedVersion: stored.version, incomingVersion: dto.version)) {
+        rejected.add(dto.syncId);
+        continue;
+      }
+      // Through the wire, where a whole position loses its fraction.
+      records[dto.syncId] = RecordDto.fromJson(jsonDecode(jsonEncode(dto.toJson())))!;
+      _seq[dto.syncId] = _next++;
+    }
+
     // Ordered by `seq`, like the Worker's "rows with seq > cursor, oldest
     // first" — and not by insertion, which would hide the case this order
     // creates: a row edited twice moves to the *end*, so a parent edited after
@@ -92,15 +115,25 @@ class FakeServer implements SyncTransport {
       ]..sort((a, b) => (_seq[a.syncId] ?? 0).compareTo(_seq[b.syncId] ?? 0)),
     );
 
+    final outRecords = _page(
+      [
+        if (readsRecords)
+          for (final e in records.entries)
+            if ((_seq[e.key] ?? 0) > cursor) e.value,
+      ]..sort((a, b) => (_seq[a.syncId] ?? 0).compareTo(_seq[b.syncId] ?? 0)),
+    );
+
     final sent = [
       ...outActivities.map((a) => _seq[a.syncId] ?? 0),
       ...outChanges.map((c) => _seq[c.syncId] ?? 0),
+      ...outRecords.map((r) => _seq[r.syncId] ?? 0),
     ];
     final highest = sent.isEmpty ? cursor : sent.reduce((a, b) => a > b ? a : b);
-    // Like the Worker, the cursor stops where both lists are complete.
+    // Like the Worker, the cursor stops where every list is complete.
     final cutAt = [
       _lastSeqIfCut(outActivities.map((a) => a.syncId)),
       _lastSeqIfCut(outChanges.map((c) => c.syncId)),
+      _lastSeqIfCut(outRecords.map((r) => r.syncId)),
     ].nonNulls;
     final nextCursor = [highest, ...cutAt].reduce((a, b) => a < b ? a : b);
 
@@ -108,6 +141,7 @@ class FakeServer implements SyncTransport {
       cursor: '$nextCursor',
       activities: outActivities,
       changes: outChanges,
+      records: readsRecords ? outRecords : null,
       rejected: rejected,
       hasMore: cutAt.isNotEmpty,
     );
@@ -119,6 +153,7 @@ class FakeServer implements SyncTransport {
     comment: dto.comment,
     plannedEnd: dto.namesPlan ? dto.plannedEnd : stored?.plannedEnd,
     paused: dto.paused ?? stored?.paused,
+    planLineId: (knowsRecords ? dto.planLineId : null) ?? stored?.planLineId,
     version: dto.version,
     deletedAt: dto.deletedAt,
     activityIds: dto.activityIds,
@@ -139,6 +174,7 @@ class Device {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     activities = DriftActivityRepository(db);
     changes = DriftChangeRepository(db);
+    plan = DriftPlanRepository(db);
     store = SyncStore(db, pushesPlans: pushesPlans);
     sync = SyncService(store: store, transport: server, backend: backend);
   }
@@ -150,6 +186,7 @@ class Device {
   late final AppDatabase db;
   late final DriftActivityRepository activities;
   late final DriftChangeRepository changes;
+  late final DriftPlanRepository plan;
   late final SyncStore store;
   late final SyncService sync;
 
@@ -230,6 +267,204 @@ void main() {
     expect(await phone.store.applyRemoteChange(ChangeDto.fromJson(echo)!), isTrue);
 
     expect((await phone.changes.changeById(block.syncId))!.plannedEnd, plannedEnd);
+  });
+
+  group('the plan', () {
+    const day = '2026-01-07';
+    late Device web;
+    late Activity work;
+
+    setUp(() async {
+      web = Device(server);
+      addTearDown(web.close);
+      work = await phone.activities.createActivity(name: 'Work', color: '#4F8FEE');
+      await phone.sync.syncNow();
+      await web.sync.syncNow();
+    });
+
+    Future<PlanLine> add(Device device, {int? minutes, String? note}) async =>
+        (await device.plan.addLines(
+          day: day,
+          steps: [
+            RoutineStep(activityId: work.syncId, minutes: minutes, note: note, startsAt: 750),
+          ],
+        )).single;
+
+    Future<List<String>> idsOn(Device device) async => [
+      for (final line in await device.plan.loadLines()) line.syncId,
+    ];
+
+    Future<void> syncAll() async {
+      await phone.sync.syncNow();
+      await web.sync.syncNow();
+      await phone.sync.syncNow();
+    }
+
+    test('lines added offline on two devices are on both', () async {
+      final onPhone = await add(phone, minutes: 20, note: 'two pages');
+      final onWeb = await add(web);
+      await syncAll();
+
+      expect(await idsOn(phone), unorderedEquals([onPhone.syncId, onWeb.syncId]));
+      expect(await idsOn(web), await idsOn(phone));
+      expect(await web.plan.lineById(onPhone.syncId), onPhone.copyWith(dirty: false));
+      expect(await phone.store.pendingRecords(), isEmpty);
+    });
+
+    test('a dropped line, a routine and a renamed one travel too', () async {
+      final line = await add(phone);
+      final routine = await phone.plan.createRoutine(
+        name: 'Morning',
+        steps: [RoutineStep(activityId: work.syncId, minutes: 5, note: 'inbox')],
+      );
+      await syncAll();
+      await web.plan.dropLines([line.syncId]);
+      await web.plan.renameRoutine(routine.syncId, 'Early');
+      await web.sync.syncNow();
+      await phone.sync.syncNow();
+
+      expect(await idsOn(phone), isEmpty);
+      final renamed = (await phone.plan.watchRoutines().first).single;
+      expect(renamed.name, 'Early');
+      expect(renamed.steps, routine.steps);
+    });
+
+    test('of two edits the one that arrives last stands on both', () async {
+      final line = await add(phone, minutes: 20);
+      await syncAll();
+      await phone.plan.setLineMinutes(line.syncId, 30);
+      await web.plan.setLineMinutes(line.syncId, 40);
+      await web.plan.setLineNote(line.syncId, 'longer');
+      await web.sync.syncNow();
+      await phone.sync.syncNow();
+
+      for (final device in [phone, web]) {
+        expect((await device.plan.lineById(line.syncId))!.minutes, 40);
+      }
+      expect(await phone.store.pendingRecords(), isEmpty);
+    });
+
+    test('a block keeps its line on every device, whoever edits it', () async {
+      final line = await add(phone);
+      final block = await phone.changes.switchTo(
+        work.syncId,
+        at: DateTime(2026, 1, 7, 9),
+        opensWith: BlockOpening(planLineId: line.syncId),
+      );
+      await syncAll();
+      expect((await web.changes.changeById(block.syncId))!.planLineId, line.syncId);
+
+      final older = server.changes[block.syncId]!.toJson()..remove('planLineId');
+      older['version'] = (older['version']! as int) + 1;
+      await server.exchange(SyncRequest(cursor: null, changes: [ChangeDto.fromJson(older)!]));
+      await syncAll();
+      for (final device in [phone, web]) {
+        expect((await device.changes.changeById(block.syncId))!.planLineId, line.syncId);
+      }
+    });
+
+    test('an app from before the plan and the watch get no records', () async {
+      await add(phone);
+      await phone.sync.syncNow();
+
+      final answer = await server.exchange(const SyncRequest(cursor: null));
+      expect(answer.records, isNull);
+
+      final watch = Device(server, pushesPlans: false);
+      addTearDown(watch.close);
+      await watch.sync.syncNow();
+      expect(server.requests.last.toJson(), isNot(contains('records')));
+      expect(await watch.plan.loadLines(), isEmpty);
+    });
+
+    test('an answer without records leaves the lines waiting to be sent', () async {
+      server.knowsRecords = false;
+      final line = await add(phone);
+      final result = await phone.sync.syncNow();
+      expect(result.pushed, 0);
+      expect((await phone.store.pendingRecords())!.single.syncId, line.syncId);
+
+      server.knowsRecords = true;
+      await syncAll();
+      expect(await idsOn(web), [line.syncId]);
+      expect(await phone.store.pendingRecords(), isEmpty);
+    });
+
+    test('a block started from its line while the server knew no plan is caught up on', () async {
+      server.knowsRecords = false;
+      final line = await add(phone);
+      final block = await phone.changes.switchTo(
+        work.syncId,
+        at: DateTime(2026, 1, 7, 9),
+        opensWith: BlockOpening(planLineId: line.syncId),
+      );
+      await syncAll();
+      expect((await web.changes.changeById(block.syncId))!.planLineId, isNull);
+
+      server.knowsRecords = true;
+      await syncAll();
+      await syncAll();
+      expect((await web.changes.changeById(block.syncId))!.planLineId, line.syncId);
+      expect(await phone.store.pendingChanges(), isEmpty);
+    });
+
+    test('lines passed by while the server had gone back a version arrive later', () async {
+      await syncAll();
+      final line = await add(phone);
+      await phone.sync.syncNow();
+
+      server.knowsRecords = false;
+      await phone.changes.switchTo(work.syncId, at: DateTime(2026, 1, 7, 9));
+      await phone.sync.syncNow();
+      await web.sync.syncNow();
+      expect(await idsOn(web), isEmpty);
+
+      server.knowsRecords = true;
+      await web.sync.syncNow();
+      await web.sync.syncNow();
+      expect(await idsOn(web), [line.syncId]);
+    });
+
+    test('every later page asks for records, and none is stepped over', () async {
+      final ids = [for (var i = 0; i < 5; i++) (await add(phone)).syncId];
+      await phone.changes.switchTo(work.syncId, at: DateTime(2026, 1, 7, 9));
+      await phone.sync.syncNow();
+      await phone.activities.setBookmarked(work.syncId, true);
+      await phone.sync.syncNow();
+
+      final paged = FakeServer(pageSize: 2);
+      await paged.exchange(
+        SyncRequest(
+          cursor: null,
+          activities: server.activities.values.toList(),
+          changes: server.changes.values.toList(),
+          records: server.records.values.toList(),
+        ),
+      );
+      final fresh = Device(paged);
+      addTearDown(fresh.close);
+      await fresh.sync.syncNow();
+      expect(await idsOn(fresh), unorderedEquals(ids));
+    });
+
+    test('a kind or a body this app cannot read is passed by', () async {
+      for (final (kind, body) in [
+        ('goal', <String, Object?>{'name': 'later'}),
+        ('line', <String, Object?>{'day': 'today', 'position': 1, 'activityId': work.syncId}),
+        ('routine', <String, Object?>{'steps': <Object?>[]}),
+      ]) {
+        final record = RecordDto(syncId: 'x', kind: kind, body: body, version: 1);
+        expect(await phone.store.applyRemoteRecord(record), isFalse);
+      }
+    });
+
+    test('another server is offered the whole plan again', () async {
+      await add(phone);
+      await phone.plan.createRoutine(name: 'Morning');
+      await phone.sync.syncNow();
+      await phone.store.adoptBackend('https://elsewhere.test/');
+      expect(await phone.store.pendingRecords(), hasLength(2));
+    });
   });
 
   group('a paused block', () {

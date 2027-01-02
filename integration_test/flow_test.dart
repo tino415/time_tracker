@@ -100,12 +100,12 @@ void main() {
 
     await tester.tap(inScreen(NowScreen, find.text('⋯ EDIT BLOCK')));
     await settle(tester);
-    // The row's own swap — and this block was tagged with Email above, so there
+    // The row's own change — and this block was tagged with Email above, so there
     // are two rows and two of them. Taking the first and then reading the
     // picker's title is what makes the choice a stated one: the title names the
     // row it came from, so a change in that order fails here loudly rather than
     // silently swapping the other activity.
-    await tester.tap(find.text('SWAP').first);
+    await tester.tap(find.text('CHANGE').first);
     await settle(tester);
     expect(find.textContaining('REPLACE DEEP WORK WITH'), findsOneWidget);
 

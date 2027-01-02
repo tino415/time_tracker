@@ -1,15 +1,19 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/database.dart';
 import '../data/manual_sync.dart';
+import '../data/plan_book.dart';
 import '../data/providers.dart';
 import '../data/sync_service.dart';
 import '../data/tracker_controller.dart';
 import '../domain/paused.dart';
+import 'now_page.dart';
 import 'phone_app.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/now_screen.dart';
@@ -21,6 +25,7 @@ import 'widgets/block_comment.dart';
 import 'widgets/block_plan.dart';
 import 'widgets/command_picker.dart';
 import 'widgets/neo.dart';
+import 'widgets/plan_actions.dart';
 import 'widgets/sync_setup.dart';
 
 /// Keyboard shortcuts for the desktop PWA — bare keys, vim-style.
@@ -70,9 +75,12 @@ enum ShortcutAction {
   goTimeline,
   goReports,
   goActivities,
+  goPlan,
   startUnnamed,
   interrupt,
   bringBackNewest,
+  startNext,
+  swapWithNext,
   focusSearch,
   syncNow,
   syncSetup,
@@ -183,6 +191,13 @@ const shortcutBindings = <ShortcutBinding>[
     action: ShortcutAction.goActivities,
   ),
   ShortcutBinding(
+    key: PhysicalKeyboardKey.keyP,
+    prefix: goPrefix,
+    label: 'g p',
+    what: 'Plan',
+    action: ShortcutAction.goPlan,
+  ),
+  ShortcutBinding(
     key: PhysicalKeyboardKey.keyA,
     prefix: editPrefix,
     label: 'e a',
@@ -227,6 +242,19 @@ const shortcutBindings = <ShortcutBinding>[
     label: 'b',
     what: 'Back to the newest paused block',
     action: ShortcutAction.bringBackNewest,
+  ),
+  ShortcutBinding(
+    key: PhysicalKeyboardKey.keyN,
+    shift: true,
+    label: 'N',
+    what: 'Start Next: the running block is finished',
+    action: ShortcutAction.startNext,
+  ),
+  ShortcutBinding(
+    key: PhysicalKeyboardKey.keyW,
+    label: 'w',
+    what: 'Swap with Next: pause the running block',
+    action: ShortcutAction.swapWithNext,
   ),
   ShortcutBinding(
     key: PhysicalKeyboardKey.keyS,
@@ -358,6 +386,11 @@ const shortcutCommands = <ShortcutCommand>[
     keywords: 'tab catalogue list',
   ),
   ShortcutCommand(
+    action: ShortcutAction.goPlan,
+    label: 'Go to the plan',
+    keywords: 'day today tomorrow next list',
+  ),
+  ShortcutCommand(
     action: ShortcutAction.startUnnamed,
     label: 'Start a block, name it later',
     keywords: 'new now unsorted',
@@ -371,6 +404,16 @@ const shortcutCommands = <ShortcutCommand>[
     action: ShortcutAction.bringBackNewest,
     label: 'Back to the newest paused block',
     keywords: 'resume continue return',
+  ),
+  ShortcutCommand(
+    action: ShortcutAction.startNext,
+    label: 'Start Next: the running block is finished',
+    keywords: 'plan line finish done',
+  ),
+  ShortcutCommand(
+    action: ShortcutAction.swapWithNext,
+    label: 'Swap with Next: pause the running block',
+    keywords: 'plan line wait later',
   ),
   ShortcutCommand(
     action: ShortcutAction.focusSearch,
@@ -423,7 +466,12 @@ const shortcutCommands = <ShortcutCommand>[
 ];
 
 /// A held key repeats, and each repeat of these would act on another block.
-const _oncePerPress = {ShortcutAction.interrupt, ShortcutAction.bringBackNewest};
+const _oncePerPress = {
+  ShortcutAction.interrupt,
+  ShortcutAction.bringBackNewest,
+  ShortcutAction.startNext,
+  ShortcutAction.swapWithNext,
+};
 
 // `/` on its own is deliberately unbound. It means "search" nearly everywhere,
 // and there is no search here yet — binding it to something that is not one
@@ -652,10 +700,21 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
     ref.read(tabProvider.notifier).state = tab;
   }
 
+  void _showOnNow(NowPage page) {
+    ref.read(nowPageProvider.notifier).state = page;
+    _goToTab(nowTab);
+  }
+
+  bool get _isTracking => ref.read(currentBlockProvider)?.activities.isNotEmpty ?? false;
+
+  PlanLine? get _nextLine => ref.read(planBookProvider)?.todayAt(clock.now()).next;
+
   void _run(ShortcutAction action) {
     switch (action) {
       case ShortcutAction.goNow:
-        _goToTab(nowTab);
+        _showOnNow(NowPage.card);
+      case ShortcutAction.goPlan:
+        _showOnNow(NowPage.plan);
       case ShortcutAction.goTimeline:
         _goToTab(timelineTab);
       case ShortcutAction.goReports:
@@ -667,9 +726,7 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
         ref.read(trackerControllerProvider).startUnsorted();
 
       case ShortcutAction.interrupt:
-        if (ref.read(currentBlockProvider)?.activities.isNotEmpty ?? false) {
-          ref.read(trackerControllerProvider).interrupt();
-        }
+        if (_isTracking) ref.read(trackerControllerProvider).interrupt();
 
       case ShortcutAction.bringBackNewest:
         {
@@ -678,7 +735,20 @@ class _AppShortcutsState extends ConsumerState<AppShortcuts> {
           ref.read(trackerControllerProvider).bringBack(newest);
         }
 
+      case ShortcutAction.startNext:
+        {
+          final next = _nextLine;
+          if (next != null) startPlanLine(ref, next);
+        }
+
+      case ShortcutAction.swapWithNext:
+        {
+          final next = _nextLine;
+          if (next != null && _isTracking) swapWithPlanLine(ref, next);
+        }
+
       case ShortcutAction.focusSearch:
+        ref.read(nowPageProvider.notifier).state = NowPage.card;
         ref.read(tabProvider.notifier).state = nowTab;
         // Focus waits for the tab change to be laid out: until then the field is
         // an off-stage child of the IndexedStack, and an off-stage node cannot

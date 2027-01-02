@@ -16,6 +16,17 @@ have seen everything up to here*. It is assigned on write, so an edited row move
 to the end of the order and is re-delivered. Clients adopt idempotently, so
 re-delivery is cheap while missing a row is not.
 
+## Three tables
+
+`activities` and `changes` have a column for each field. `records` holds the
+lines of the plan and the routines, each as one JSON `body`, so a field added to
+them later needs no change of the database. The rows of one push to `records`
+and their `seq` numbers are written in one transaction, so a device that syncs
+in that moment never moves its cursor past a row still being written.
+
+An app from before the plan sends no `records` key, and is sent none. It reads
+them all after its update, which drops its cursor.
+
 ## Conflicts
 
 Version-LWW, with the server as the serialization point:
@@ -39,6 +50,10 @@ npm install -g wrangler          # or: npx wrangler
 wrangler d1 create track-sync    # put the returned id in wrangler.toml
 wrangler d1 execute track-sync --remote --file=schema.sql
 ```
+
+A database that already exists takes each file of `migrations/` it has not had
+yet, in order and before the Worker that needs it is deployed: a Worker without
+its columns fails every sync. They are not re-runnable.
 
 Then `just worker-deploy`, which builds the PWA and uploads it with the Worker —
 the app is served from this same origin, so the two never need CORS.
@@ -64,10 +79,10 @@ hard to answer.
 
 ```jsonc
 // request
-{ "cursor": "0", "activities": [ /* ActivityDto */ ], "changes": [ /* ChangeDto */ ] }
+{ "cursor": "0", "activities": [ /* ActivityDto */ ], "changes": [ /* ChangeDto */ ], "records": [ /* RecordDto */ ] }
 
 // response
-{ "cursor": "42", "activities": [...], "changes": [...], "rejected": ["sync-id"] }
+{ "cursor": "42", "activities": [...], "changes": [...], "records": [...], "rejected": ["sync-id"] }
 ```
 
 Responses are capped at 500 rows per table; the cursor only advances as far as

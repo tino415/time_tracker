@@ -212,6 +212,61 @@ try {
   const resumed = await pushC1({ version: 6, paused: false });
   check('a false takes the mark off', resumed?.paused === false, String(resumed?.paused));
 
+  // --- the line a block was started from -----------------------------------
+  check('a change no line started does not name one', !('planLineId' in resumed), JSON.stringify(resumed));
+  const started = await pushC1({ version: 7, planLineId: 'line-1' });
+  check('the line survives', started?.planLineId === 'line-1', String(started?.planLineId));
+  const edited = await pushC1({ version: 8, comment: 'renoted' });
+  check('an edit that does not name the line keeps it', edited?.planLineId === 'line-1', String(edited?.planLineId));
+
+  // --- records: the lines of the plan and the routines ---------------------
+  const PLAN_TOKEN = 'smoke-test-token-dddddddddddd';
+  await claim(PLAN_TOKEN);
+  const line = (syncId, version, extra = {}) => ({
+    syncId,
+    kind: 'line',
+    body: { day: '2026-01-07', position: 1.5, activityId: 'a' },
+    version,
+    ...extra,
+  });
+  const push = async (body) => (await sync({ cursor: null, ...body }, PLAN_TOKEN)).json();
+
+  body = await push({ records: [line('l1', 3), line('r1', 1, { kind: 'routine', body: { name: 'Morning', steps: [] } })] });
+  check('accepts records', (body.rejected ?? []).length === 0 && body.records?.length === 2, JSON.stringify(body));
+  check('the body survives', body.records?.[0]?.body?.position === 1.5, JSON.stringify(body.records?.[0]));
+  check('the cursor counts records', body.cursor === '2', body.cursor);
+
+  body = await push({ activities: [activity('a', 'Deep work', 1)] });
+  check('a request without the key is sent none', !('records' in body), JSON.stringify(body));
+  body = await push({ records: [line('l1', 2), line('l2', 1)] });
+  check('a stale record is refused alone', JSON.stringify(body.rejected) === '["l1"]', JSON.stringify(body.rejected));
+  check(
+    'and the winning version comes back beside what was taken',
+    body.records?.find((r) => r.syncId === 'l1')?.version === 3 && body.records.some((r) => r.syncId === 'l2'),
+  );
+  body = await push({ records: [line('l1', 3, { body: { day: '2026-01-08', position: 2, activityId: 'a' } })] });
+  check('accepts an equal version of a record', body.records?.find((r) => r.syncId === 'l1')?.body?.day === '2026-01-08');
+
+  body = await push({
+    records: [
+      line('odd', 1, { kind: 'goal' }),
+      line('big', 1, { body: { note: 'x'.repeat(65 * 1024) } }),
+      line('list', 1, { body: [] }),
+    ],
+  });
+  check('an unknown kind and a body too long are skipped', body.records?.length === 3, String(body.records?.length));
+
+  const beforeBoth = body.cursor;
+  const answers = await Promise.all(
+    ['x', 'y'].map(async (from) =>
+      (await sync({ cursor: beforeBoth, records: Array.from({ length: 30 }, (_, i) => line(`${from}${i}`, 1)) }, PLAN_TOKEN)).json(),
+    ),
+  );
+  const first = answers.reduce((a, b) => (Number(a.cursor) < Number(b.cursor) ? a : b));
+  const rest = await (await sync({ cursor: first.cursor, records: [] }, PLAN_TOKEN)).json();
+  const met = new Set([...first.records, ...rest.records].map((r) => r.syncId));
+  check('two devices pushing at once step over nothing', met.size === 60, `${met.size}/60`);
+
   // --- tombstones ----------------------------------------------------------
   body = await (await sync({ cursor: null, activities: [activity('gone', 'Gone', 2, { deletedAt: start })] })).json();
   const tombstone = (body.activities ?? []).find((a) => a.syncId === 'gone');

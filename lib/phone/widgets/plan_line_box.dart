@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../format.dart';
 import 'neo.dart';
 
 enum PlanLineLook { waiting, running, paused, done }
@@ -113,3 +114,36 @@ class PlanLineBox extends StatelessWidget {
     style: mono(context, size: size, weight: weight),
   );
 }
+
+class PlanGreenButton extends StatelessWidget {
+  const PlanGreenButton({super.key, required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = neo(context);
+    return NeoPressable(
+      onTap: onTap,
+      fill: t.brand,
+      shadowOffset: 0,
+      borderWidth: 2,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          label,
+          style: mono(context, size: 12, weight: FontWeight.w800, color: t.brandInk),
+        ),
+      ),
+    );
+  }
+}
+
+int totalMinutesOf(Iterable<int?> minutes) => minutes.fold(0, (sum, each) => sum + (each ?? 0));
+
+/// `25m`, or nothing for a line or a list that takes no minutes.
+String minutesText(int minutes) =>
+    minutes == 0 ? '' : formatPlannedSpan(Duration(minutes: minutes));

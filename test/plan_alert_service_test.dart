@@ -6,10 +6,14 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/plan_alert_service.dart';
 import 'package:time_tracker/data/providers.dart';
 import 'package:time_tracker/domain/block.dart';
+import 'package:time_tracker/domain/plan_day.dart';
+import 'package:time_tracker/domain/routine_step.dart';
+import 'package:time_tracker/format.dart';
 
 import 'support/fake_plan_alerts.dart';
 
@@ -85,6 +89,19 @@ void main() {
       service.follow(_running('c1', planned: const Duration(minutes: 25), name: 'Review'));
 
       expect(alerts.armed!.title, 'Review · planned time is up');
+    });
+  });
+
+  test('arms again when the plan has something else next', () {
+    inFakeTime((async) {
+      const planned = Duration(minutes: 25);
+      service.follow(_running('c1', planned: planned), next: 'Walk, 20m');
+      expect(alerts.armed!.body, 'Planned until 14:25. Next: Walk, 20m. Still tracking.');
+      service.follow(_running('c1', planned: planned), next: 'Walk, 20m');
+      expect(alerts.calls, ['arm c1']);
+
+      service.follow(_running('c1', planned: planned), next: 'Email');
+      expect(alerts.armed!.body, 'Planned until 14:25. Next: Email. Still tracking.');
     });
   });
 
@@ -164,6 +181,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(alerts.calls, ['arm ${planned.syncId}']);
     expect(alerts.armed!.title, 'Payout todos · planned time is up');
+
+    final plan = DriftPlanRepository(db);
+    final end = (await changes.currentChange())!.plannedEnd!;
+    await plan.addLines(
+      day: planDayOf(end),
+      steps: [RoutineStep(activityId: activity.syncId, minutes: 20)],
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      alerts.armed!.body,
+      'Planned until ${formatTimeOfDay(end)}. Next: Payout todos, 20m. Still tracking.',
+    );
+    alerts.calls.removeLast();
 
     await changes.switchTo(activity.syncId);
     await tester.pump(const Duration(milliseconds: 50));

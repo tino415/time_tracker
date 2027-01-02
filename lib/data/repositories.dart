@@ -85,6 +85,18 @@ class BlockOpening {
       plannedEnd = line.minutes == null ? null : at.add(Duration(minutes: line.minutes!)),
       planLineId = line.syncId;
 
+  /// What [block] takes from [line] once it runs already: its own note and plan
+  /// stay, and the minutes count from its start.
+  factory BlockOpening.joining(ActivityChange block, PlanLine line) {
+    final offered = BlockOpening.ofLine(line, at: block.changedAt);
+    final hasNote = block.comment?.isNotEmpty ?? false;
+    return BlockOpening(
+      comment: hasNote ? block.comment : offered.comment,
+      plannedEnd: block.plannedEnd ?? offered.plannedEnd,
+      planLineId: line.syncId,
+    );
+  }
+
   final String? comment;
   final DateTime? plannedEnd;
   final String? planLineId;
@@ -170,8 +182,8 @@ abstract class ChangeRepository {
   /// one, which leaves the local version alone. A block older than this device's
   /// own version is refused whole: the peer answered from before that edit.
   ///
-  /// A null [plan] or [paused] is a peer that did not say, and keeps what is
-  /// stored. Returns false when the block was refused.
+  /// A null [plan], [paused] or [planLineId] is a peer that did not say, and
+  /// keeps what is stored. Returns false when the block was refused.
   Future<bool> applyPeerBlock({
     required String changeSyncId,
     required List<String> activityIds,
@@ -180,6 +192,7 @@ abstract class ChangeRepository {
     required String? comment,
     PeerPlan? plan,
     bool? paused,
+    String? planLineId,
   });
 
   /// Apply a switch relayed from a peer, under an id the peer minted, opening
@@ -325,6 +338,7 @@ abstract class ChangeRepository {
 
 const maxPlanNoteLength = 200;
 const maxRoutineSteps = 40;
+const maxRoutineNameLength = 60;
 
 /// The plan: the lines of every day and the saved routines.
 abstract class PlanRepository {

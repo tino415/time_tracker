@@ -569,6 +569,7 @@ class DriftChangeRepository implements ChangeRepository {
     required String? comment,
     PeerPlan? plan,
     bool? paused,
+    String? planLineId,
   }) {
     return _db.transaction(() async {
       // Every activity must exist locally or a join row would break its foreign
@@ -600,6 +601,7 @@ class DriftChangeRepository implements ChangeRepository {
                 comment: Value(comment),
                 plannedEnd: plannedEnd,
                 paused: mark,
+                planLineId: Value.absentIfNull(planLineId),
                 version: version == null ? const Value.absent() : Value(version),
                 dirty: const Value(false),
               ),
@@ -615,6 +617,7 @@ class DriftChangeRepository implements ChangeRepository {
             existing.comment != comment ||
             (plan != null && existing.plannedEnd != plan.end) ||
             (paused != null && existing.paused != paused) ||
+            (planLineId != null && existing.planLineId != planLineId) ||
             ahead != null ||
             revived) {
           await (_db.update(
@@ -625,6 +628,7 @@ class DriftChangeRepository implements ChangeRepository {
               comment: Value(comment),
               plannedEnd: plannedEnd,
               paused: mark,
+              planLineId: Value.absentIfNull(planLineId),
               version: ahead == null ? const Value.absent() : Value(ahead),
               deletedAt: revived ? const Value(null) : const Value.absent(),
             ),

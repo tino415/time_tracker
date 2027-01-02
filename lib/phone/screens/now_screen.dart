@@ -26,6 +26,7 @@ import '../widgets/paused_section.dart';
 import '../widgets/plan_list.dart';
 import '../widgets/switch_undo.dart';
 import 'plan_screen.dart';
+import 'routines_screen.dart';
 
 /// Focus for the Now screen's paste/search field.
 ///
@@ -38,22 +39,26 @@ final quickSwitchFocusProvider = Provider<FocusNode>((ref) {
   return node;
 });
 
-/// The Now tab: the running block, or the plan in its place where the window has
-/// no room for both.
+/// The Now tab: the running block, or the plan or the routines in its place where
+/// the window has no room for both.
 class NowScreen extends ConsumerWidget {
   const NowScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final showsPlan =
-        ref.watch(nowPageProvider) == NowPage.plan &&
-        MediaQuery.sizeOf(context).width < planBesideBreakpoint;
+    final page = ref.watch(nowPageProvider);
+    final hasPlanBeside = MediaQuery.sizeOf(context).width >= planBesideBreakpoint;
+    final looksLikeTheCard = page == NowPage.card || (hasPlanBeside && page == NowPage.plan);
     return PopScope(
-      canPop: !showsPlan || ref.watch(tabProvider) != nowTab,
+      canPop: looksLikeTheCard || ref.watch(tabProvider) != nowTab,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) ref.read(nowPageProvider.notifier).state = NowPage.card;
+        if (!didPop) leaveNowPage(ref);
       },
-      child: showsPlan ? const PlanScreen() : const _RunningAndStarts(),
+      child: switch (page) {
+        NowPage.plan when !hasPlanBeside => const PlanScreen(),
+        NowPage.routines when !hasPlanBeside => const RoutinesScreen(),
+        _ => const _RunningAndStarts(),
+      },
     );
   }
 }
@@ -159,22 +164,23 @@ class _RunningAndStartsState extends ConsumerState<_RunningAndStarts> {
   }
 }
 
-class _BesidePlan extends StatelessWidget {
+class _BesidePlan extends ConsumerWidget {
   const _BesidePlan({required this.isSplit, required this.child});
 
   final bool isSplit;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     if (!isSplit) return child;
     final line = neo(context).line;
+    final showsRoutines = ref.watch(nowPageProvider) == NowPage.routines;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: child),
         Container(width: 3, color: line),
-        const Expanded(child: PlanPane()),
+        Expanded(child: showsRoutines ? const RoutinesScreen() : const PlanPane()),
         Container(width: 3, color: line),
       ],
     );

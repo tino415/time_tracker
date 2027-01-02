@@ -40,8 +40,9 @@ class PlanAlert {
 }
 
 /// The alert [current] is still due, or null for a block that is closed, tracks
-/// nothing, has no plan, or is already past it.
-PlanAlert? planAlertFor(Block? current, DateTime now) {
+/// nothing, has no plan, or is already past it. [next] is what the plan of the
+/// day has at the end, as [nextForAlert] writes it.
+PlanAlert? planAlertFor(Block? current, DateTime now, {String? next}) {
   final end = current?.change.plannedEnd;
   if (current == null || !current.isOpen || current.activities.isEmpty) return null;
   if (end == null || isPlanOver(end, now)) return null;
@@ -50,15 +51,22 @@ PlanAlert? planAlertFor(Block? current, DateTime now) {
     startedAt: current.start,
     endsAt: end,
     title: planAlertTitle(current.activities),
-    body: planAlertBody(end),
+    body: planAlertBody(end, next: next),
   );
 }
 
 String planAlertTitle(List<Activity> activities) =>
     '${activities.map((a) => a.name).join(' + ')} · planned time is up';
 
-String planAlertBody(DateTime plannedEnd) =>
-    'Planned until ${formatTimeOfDay(plannedEnd)}. Still tracking.';
+String planAlertBody(DateTime plannedEnd, {String? next}) => [
+  'Planned until ${formatTimeOfDay(plannedEnd)}.',
+  if (next != null) 'Next: $next.',
+  'Still tracking.',
+].join(' ');
+
+/// `Walk, 20m`.
+String nextForAlert(String name, int? minutes) =>
+    minutes == null ? name : '$name, ${formatPlannedSpan(Duration(minutes: minutes))}';
 
 bool isPlanOver(DateTime plannedEnd, DateTime now) => !plannedEnd.isAfter(now);
 

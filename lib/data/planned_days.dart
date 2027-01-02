@@ -1,5 +1,6 @@
 import '../domain/block.dart';
 import '../domain/plan_day.dart';
+import '../domain/routine_step.dart';
 import 'database.dart';
 import 'repositories.dart';
 
@@ -24,6 +25,15 @@ class PlannedDays implements NextLineSource {
 
   @override
   Future<PlanLine?> lineById(String syncId) => _plan.lineById(syncId);
+
+  /// [steps] without those whose activity was deleted.
+  Future<List<RoutineStep>> stillPossible(List<RoutineStep> steps) async {
+    final ids = {for (final activity in await _activities.loadActivities()) activity.syncId};
+    return [
+      for (final step in steps)
+        if (ids.contains(step.activityId)) step,
+    ];
+  }
 
   /// [day] as it would be without the lines [without].
   Future<PlannedDay> load(String day, DateTime now, {Set<String> without = const {}}) async {

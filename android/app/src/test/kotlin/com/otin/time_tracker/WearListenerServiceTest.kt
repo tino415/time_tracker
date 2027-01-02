@@ -170,6 +170,26 @@ class WearListenerServiceTest {
     }
 
     @Test
+    fun `a block named on the watch arms the alarm it took on`() {
+        receive(
+            "assign",
+            """{"changeSyncId":"walk","activityId":"a2","version":2,"planLineId":"line","at":$now,
+              "plannedEnd":${now + 20 * MINUTE},"alarmTitle":"Walk","alarmBody":"Planned"}""",
+        )
+
+        assertEquals("walk", armedPlan()?.changeId)
+        assertEquals(now + 20 * MINUTE, armedPlan()?.endsAt)
+        assertEquals(listOf("assign"), queuedTypes())
+    }
+
+    @Test
+    fun `a block named on the watch without a planned end arms nothing`() {
+        receive("assign", """{"changeSyncId":"walk","activityId":"a2","version":2}""")
+
+        assertNull(armedPlan())
+    }
+
+    @Test
     fun `a Back from the watch arms its alarm while the app is in the background`() {
         cacheInterruptionStartedAt(now - 60_000)
         WearBridge.isEngineListening = true

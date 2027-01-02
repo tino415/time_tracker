@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/sync_service.dart';
 import 'package:time_tracker/data/sync_store.dart';
@@ -16,6 +17,7 @@ import 'package:time_tracker/data/wear_outbox.dart';
 import 'package:time_tracker/data/providers.dart';
 import 'package:time_tracker/data/wear_bridge.dart';
 import 'package:time_tracker/data/wear_sync.dart';
+import 'package:time_tracker/domain/plan_day.dart';
 import 'package:time_tracker/domain/unsorted.dart';
 import 'package:time_tracker/domain/wear_protocol.dart';
 import 'package:time_tracker/watch/watch_app.dart';
@@ -192,6 +194,7 @@ void main() {
       bridge: bridge,
       activities: DriftActivityRepository(db),
       changes: DriftChangeRepository(db),
+      plan: DriftPlanRepository(db),
       syncStore: SyncStore(db),
       outbox: WearOutboxStore(db),
       isWatch: true,
@@ -938,6 +941,168 @@ void main() {
     });
   });
 
+  group('what is next', () {
+    final interrupted = find.byKey(const ValueKey('tile-interrupted'));
+    final nextTile = find.byKey(const ValueKey('next-line-1'));
+    final swap = find.byKey(const ValueKey('next-swap'));
+    final start = find.byKey(const ValueKey('next-start'));
+    late String deepWorkChangeId;
+
+    WearPlanLine lineOf(String id, {int? startsAt, String? routineLabel}) => WearPlanLine(
+      id: id,
+      day: planDayOf(DateTime.now()),
+      activity: WearActivity(syncId: emailId, name: 'Email', color: '#EE7C4F'),
+      note: 'reply to X',
+      minutes: 20,
+      startsAt: startsAt,
+      routineLabel: routineLabel,
+    );
+
+    Future<void> seedPlan(AppDatabase db) async {
+      await seedBookmarks(db);
+      await SyncStore(db).setPeerAcceptsPause(true);
+      await SyncStore(db).setPeerPlan([lineOf('line-1', routineLabel: 'Morning · 2 of 3')]);
+    }
+
+    Future<void> seedPlanAndRunning(AppDatabase db) async {
+      await seedPlan(db);
+      deepWorkChangeId = (await DriftChangeRepository(
+        db,
+      ).switchTo(deepWorkId, at: DateTime.now().subtract(const Duration(minutes: 7)))).syncId;
+    }
+
+    testWidgets('the tile under interrupted names it, and START finishes what runs', (
+      tester,
+    ) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedPlanAndRunning);
+      final changes = DriftChangeRepository(db);
+
+      expect(tester.getTopLeft(nextTile).dy, greaterThan(tester.getTopLeft(interrupted).dy));
+      for (final text in ['NEXT', 'Email', '20m · Morning · 2 of 3']) {
+        expect(find.descendant(of: nextTile, matching: find.text(text)), findsOneWidget);
+      }
+
+      await tester.ensureVisible(nextTile);
+      await tester.tap(nextTile);
+      await settle(tester);
+      expect(nextTile, findsNothing);
+      expect(find.text('⇅ SWAP'), findsOneWidget);
+      expect(find.text('▶ START'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(await changes.loadChanges(), hasLength(1));
+
+      await tester.tap(start);
+      await settle(tester);
+
+      final current = (await changes.currentChange())!;
+      expect(current.planLineId, 'line-1');
+      expect(current.comment, 'reply to X');
+      expect(current.plannedEnd, isNotNull);
+      expect(await changes.loadPausedBlocks(), isEmpty);
+      expect(bridge.sent.whereType<SwitchRequest>().single.planLineId, 'line-1');
+      expect(nextTile, findsNothing);
+      expect(start, findsNothing);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('SWAP leaves what runs waiting', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedPlanAndRunning);
+
+      await tester.ensureVisible(nextTile);
+      await tester.tap(nextTile);
+      await settle(tester);
+      await tester.tap(swap);
+      await settle(tester);
+
+      final paused = await DriftChangeRepository(db).loadPausedBlocks();
+      expect(paused.single.change.syncId, deepWorkChangeId);
+      expect(bridge.sent.whereType<SwitchRequest>().single.pauses, isTrue);
+      expect(find.byKey(ValueKey('back-$deepWorkChangeId')), findsOneWidget);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('one tap left alone decides nothing', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedPlanAndRunning);
+
+      await tester.ensureVisible(nextTile);
+      await tester.tap(nextTile);
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(nextTile, findsOneWidget);
+      expect(start, findsNothing);
+      expect(await DriftChangeRepository(db).loadChanges(), hasLength(1));
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('with nothing running there is nothing to swap', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(tester, bridge, seed: seedPlan);
+
+      await tester.ensureVisible(nextTile);
+      await tester.tap(nextTile);
+      await settle(tester);
+      expect(swap, findsNothing);
+      expect(start, findsOneWidget);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('a fixed time stands where the routine would', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      await pumpWatch(
+        tester,
+        bridge,
+        seed: (db) async {
+          await seedBookmarks(db);
+          await SyncStore(db).setPeerPlan([
+            lineOf('line-1', startsAt: 3 * 60 + 59, routineLabel: 'Morning · 2 of 3'),
+          ]);
+        },
+      );
+
+      expect(find.descendant(of: nextTile, matching: find.text('20m · at 03:59')), findsOneWidget);
+
+      await disposeApp(tester);
+    });
+
+    testWidgets('a phone app that sends no plan shows no tile', (tester) async {
+      final bridge = FakeWearBridge();
+      addTearDown(bridge.dispose);
+      final db = await pumpWatch(tester, bridge, seed: seedPlanAndRunning);
+      expect(find.text('NEXT'), findsOneWidget);
+
+      final sync = WearSyncService(
+        bridge: bridge,
+        activities: DriftActivityRepository(db),
+        changes: DriftChangeRepository(db),
+        plan: DriftPlanRepository(db),
+        syncStore: SyncStore(db),
+        outbox: WearOutboxStore(db),
+        isWatch: true,
+      );
+      addTearDown(sync.dispose);
+      await sync.start();
+      bridge.emit(const BookmarkSnapshot(activities: [], acceptsPause: true));
+      await settle(tester);
+
+      expect(find.text('NEXT'), findsNothing);
+
+      await disposeApp(tester);
+    });
+  });
+
   testWidgets('the physical back unwinds one level and only exits at home', (tester) async {
     // The watch has a hardware button, and it must not drop out of the app from
     // three screens in.
@@ -1149,7 +1314,7 @@ void main() {
     await openMenu(tester);
     expect(tester.takeException(), isNull);
     expectInside(find.byKey(const ValueKey('menu-edit-start')), 'edit start time');
-    expectInside(find.byKey(const ValueKey('menu-swap')), 'swap current action');
+    expectInside(find.byKey(const ValueKey('menu-swap')), 'change activity');
 
     await tester.tap(find.byKey(const ValueKey('menu-edit-start')));
     await settle(tester);

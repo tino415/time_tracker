@@ -88,19 +88,19 @@ open class WearListenerService(
     private fun moveAlarm(envelope: JSONObject) {
         val payload = envelope.optJSONObject("payload") ?: return
         when (envelope.optString("type")) {
-            "switch" -> plannedBlockIn(payload)?.let { PlanAlarm(this).armIfNewest(it) }
+            "switch", "assign" -> plannedBlockIn(payload)?.let { PlanAlarm(this).armIfNewest(it) }
             "merge" -> PlanAlarm(this).disarm(payload.optString("changeSyncId"))
         }
     }
 
-    private fun plannedBlockIn(switch: JSONObject): PlanAlarm.Plan? {
-        if (switch.isNull("plannedEnd") || switch.isNull("alarmTitle")) return null
+    private fun plannedBlockIn(tap: JSONObject): PlanAlarm.Plan? {
+        if (tap.isNull("plannedEnd") || tap.isNull("alarmTitle")) return null
         return PlanAlarm.Plan(
-            changeId = switch.optString("changeSyncId"),
-            startedAt = switch.optLong("at"),
-            endsAt = switch.optLong("plannedEnd"),
-            title = switch.optString("alarmTitle"),
-            body = switch.optString("alarmBody"),
+            changeId = tap.optString("changeSyncId"),
+            startedAt = tap.optLong("at"),
+            endsAt = tap.optLong("plannedEnd"),
+            title = tap.optString("alarmTitle"),
+            body = tap.optString("alarmBody"),
         )
     }
 

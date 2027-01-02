@@ -157,12 +157,16 @@ class DriftPlanRepository implements PlanRepository {
   Future<Routine> createRoutine({required String name, List<RoutineStep> steps = const []}) => _db
       .into(_db.routines)
       .insertReturning(
-        RoutinesCompanion.insert(syncId: _uuid.v4(), name: name, steps: _stepsFrom(steps)),
+        RoutinesCompanion.insert(
+          syncId: _uuid.v4(),
+          name: _routineNameFrom(name),
+          steps: _stepsFrom(steps),
+        ),
       );
 
   @override
   Future<void> renameRoutine(String id, String name) =>
-      _bumpRoutine(id, RoutinesCompanion(name: Value(name)));
+      _bumpRoutine(id, RoutinesCompanion(name: Value(_routineNameFrom(name))));
 
   @override
   Future<void> changeRoutineSteps(
@@ -198,8 +202,15 @@ class DriftPlanRepository implements PlanRepository {
 String? _noteFrom(String? typed) {
   final note = typed?.trim() ?? '';
   if (note.isEmpty) return null;
-  return String.fromCharCodes(note.runes.take(maxPlanNoteLength));
+  return _cutTo(maxPlanNoteLength, note);
 }
+
+String _routineNameFrom(String typed) {
+  final name = typed.trim();
+  return name.isEmpty ? 'Routine' : _cutTo(maxRoutineNameLength, name);
+}
+
+String _cutTo(int length, String text) => String.fromCharCodes(text.runes.take(length));
 
 int? _minutesFrom(int? minutes) =>
     minutes == null || minutes <= 0 ? null : minutes.clamp(1, _minutesInADay);

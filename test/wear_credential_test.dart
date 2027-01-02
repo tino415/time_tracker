@@ -17,6 +17,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/wear_outbox.dart';
@@ -47,6 +48,7 @@ void main() {
     bridge: bridge,
     activities: DriftActivityRepository(db),
     changes: DriftChangeRepository(db),
+    plan: DriftPlanRepository(db),
     syncStore: store,
     outbox: WearOutboxStore(db),
     isWatch: isWatch,

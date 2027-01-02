@@ -42,9 +42,6 @@ final plannedDaysProvider = Provider<PlannedDays>((ref) {
   );
 });
 
-/// Overridden on the watch, which has no plan of its own.
-final nextLineSourceProvider = Provider<NextLineSource>((ref) => ref.watch(plannedDaysProvider));
-
 /// Live lines of every day of the plan, in order.
 final planLinesStreamProvider = StreamProvider<List<PlanLine>>((ref) {
   return ref.watch(planRepositoryProvider).watchLines();

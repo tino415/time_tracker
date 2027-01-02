@@ -71,6 +71,20 @@ void main() {
   });
 
   group('planAlertFor', () {
+    test('names what is next, with its minutes when it has some', () {
+      final block = _block(plannedEnd: _at(10, 5));
+      String bodyWith(String next) => planAlertFor(block, _at(9, 40), next: next)!.body;
+
+      expect(
+        bodyWith(nextForAlert('Walk', 20)),
+        'Planned until 10:05. Next: Walk, 20m. Still tracking.',
+      );
+      expect(
+        bodyWith(nextForAlert('Walk', null)),
+        'Planned until 10:05. Next: Walk. Still tracking.',
+      );
+    });
+
     test('is due at the planned end of the open block', () {
       final alert = planAlertFor(_block(plannedEnd: _at(14, 25)), _at(14, 7))!;
 

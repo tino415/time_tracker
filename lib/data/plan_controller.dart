@@ -19,11 +19,19 @@ class PlanController {
 
   Future<void> addLine(String day, RoutineStep step) => _add(day, [step]);
 
+  /// The lines [routine] became, none when the activities of all its steps are
+  /// gone.
+  Future<List<PlanLine>> addRoutine(String day, Routine routine) async =>
+      _add(day, await _days.stillPossible(routine.steps), routineName: routine.name);
+
+  Future<Routine> saveAsRoutine(PlannedDay day, {required String name}) =>
+      _plan.createRoutine(name: name, steps: [for (final line in day.lines) _stepOf(line)]);
+
   /// Plan a finished [line] once more.
   Future<void> addAgain(PlanLine line) => addLine(line.day, _stepOf(line).withoutFixedTime);
 
-  Future<void> _add(String day, List<RoutineStep> steps, {String? routineName}) async {
-    if (steps.isEmpty) return;
+  Future<List<PlanLine>> _add(String day, List<RoutineStep> steps, {String? routineName}) async {
+    if (steps.isEmpty) return const [];
     final now = DateTime.now();
     final added = await _plan.addLines(
       day: day,
@@ -35,8 +43,10 @@ class PlanController {
       ),
       routineName: routineName,
     );
-    if (day != planDayOf(now)) return;
-    await _tracker.takeNextForRunningBlock(added: {for (final line in added) line.syncId});
+    if (day == planDayOf(now)) {
+      await _tracker.takeNextForRunningBlock(added: {for (final line in added) line.syncId});
+    }
+    return added;
   }
 
   /// Move [lines] to [day], each run of them staying together where it fits.

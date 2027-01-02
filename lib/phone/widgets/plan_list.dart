@@ -16,6 +16,7 @@ import 'plan_actions.dart';
 import 'plan_add_bar.dart';
 import 'plan_line_box.dart';
 import 'plan_line_sheet.dart';
+import 'routine_chips.dart';
 
 const _gutter = EdgeInsets.symmetric(horizontal: 16);
 
@@ -28,29 +29,15 @@ class PlanPane extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final book = ref.watch(planBookProvider);
     if (book == null) return const SizedBox.shrink();
-    return LayoutBuilder(
-      builder: (context, pane) => Column(
-        children: [
-          Expanded(child: _PlanList(book: book)),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: pane.maxHeight),
-            child: SingleChildScrollView(
-              reverse: true,
-              child: PlanAddBar(
-                onAdd: (step) =>
-                    ref.read(planControllerProvider).addLine(_shownDay(ref, DateTime.now()), step),
-              ),
-            ),
-          ),
-        ],
+    return AboveAddBar(
+      bar: PlanAddBar(
+        onAdd: (step) =>
+            ref.read(planControllerProvider).addLine(shownPlanDay(ref, DateTime.now()), step),
+        chips: routineChips(ref),
       ),
+      child: _PlanList(book: book),
     );
   }
-}
-
-String _shownDay(WidgetRef ref, DateTime now) {
-  final today = planDayOf(now);
-  return ref.read(planShowsTomorrowProvider) ? planDayAfter(today) : today;
 }
 
 class _PlanList extends ConsumerStatefulWidget {
@@ -65,8 +52,10 @@ class _PlanList extends ConsumerStatefulWidget {
 class _PlanListState extends ConsumerState<_PlanList> {
   var _showsDone = false;
 
+  final _unfoldedRuns = <String>{};
+
   /// The order a line was just dropped in, shown until the write comes back.
-  List<PlanLine>? _movedOrder;
+  List<List<PlanLine>>? _movedOrder;
 
   PlanBook get _book => widget.book;
 
@@ -76,17 +65,20 @@ class _PlanListState extends ConsumerState<_PlanList> {
     if (old.book != widget.book) _movedOrder = null;
   }
 
-  void _move(List<PlanLine> waiting, int from, int to) {
+  void _move(PlannedDay day, List<List<PlanLine>> groups, int from, int to) {
     if (to == from || to == from + 1) return;
-    final moved = waiting[from];
-    final before = to < waiting.length ? waiting[to] : null;
+    final moved = groups[from];
+    final before = to < groups.length ? groups[to] : null;
     setState(() {
       _movedOrder = [
-        for (final line in waiting) ...[if (line == before) moved, if (line != moved) line],
+        for (final group in groups) ...[if (group == before) moved, if (group != moved) group],
         if (before == null) moved,
       ];
     });
-    ref.read(planControllerProvider).reorder([moved], before: before);
+    final others = day.waiting.where((line) => !moved.contains(line));
+    ref
+        .read(planControllerProvider)
+        .reorder(moved, before: to == 0 ? others.firstOrNull : before?.first);
   }
 
   @override
@@ -98,7 +90,12 @@ class _PlanListState extends ConsumerState<_PlanList> {
         final today = planDayOf(now);
         final day = _book.dayAt(showsTomorrow ? planDayAfter(today) : today, now);
         final next = showsTomorrow ? null : day.next;
-        final waiting = _movedOrder ?? [?next, ...day.waiting.where((line) => line != next)];
+        final groups =
+            _movedOrder ??
+            [
+              if (next != null) [next],
+              ...foldRoutineRuns(day.waiting.where((line) => line != next)),
+            ];
         return CustomScrollView(
           key: const PageStorageKey('plan-list'),
           slivers: [
@@ -108,8 +105,12 @@ class _PlanListState extends ConsumerState<_PlanList> {
                 children: [
                   _DaySwitch(showsTomorrow: showsTomorrow),
                   const SizedBox(height: 12),
-                  _summary(context, day, showsTomorrow: showsTomorrow),
-                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _summary(context, day, showsTomorrow: showsTomorrow)),
+                      NeoLink('ROUTINES ›', onTap: () => showRoutines(ref)),
+                    ],
+                  ),
                   if (!showsTomorrow) ..._whatRanAndRuns(day),
                 ],
               ),
@@ -117,24 +118,24 @@ class _PlanListState extends ConsumerState<_PlanList> {
             SliverPadding(
               padding: _gutter,
               sliver: SliverReorderableList(
-                itemCount: waiting.length,
-                onReorder: (from, to) => _move(waiting, from, to),
+                itemCount: groups.length,
+                onReorder: (from, to) => _move(day, groups, from, to),
                 proxyDecorator: (child, _, _) =>
                     Material(type: MaterialType.transparency, child: child),
                 itemBuilder: (context, index) {
-                  final line = waiting[index];
+                  final group = groups[index];
                   return KeyedSubtree(
-                    key: ValueKey('plan-${line.syncId}'),
-                    child: line == next
+                    key: ValueKey('plan-${group.first.syncId}'),
+                    child: group.first == next
                         ? Padding(
                             padding: const EdgeInsets.only(bottom: 13, right: 6),
                             child: NextCard(
                               book: _book,
                               day: day,
-                              handle: _MoveHandle(index: index, name: _nameOf(line)),
+                              handle: _MoveHandle(index: index, name: _nameOf(group.first)),
                             ),
                           )
-                        : _waitingRow(line, day, index, showsTomorrow: showsTomorrow),
+                        : _waitingGroup(group, day, index, showsTomorrow: showsTomorrow),
                   );
                 },
               ),
@@ -231,23 +232,98 @@ class _PlanListState extends ConsumerState<_PlanList> {
     );
   }
 
-  Widget _waitingRow(PlanLine line, PlannedDay day, int index, {required bool showsTomorrow}) {
-    final time = showsTomorrow ? null : day.times.byLine[line.syncId];
+  Widget _waitingGroup(
+    List<PlanLine> group,
+    PlannedDay day,
+    int index, {
+    required bool showsTomorrow,
+  }) {
+    final times = showsTomorrow ? const <String, LineTime>{} : day.times.byLine;
+    final time = times[group.first.syncId];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (time != null) _GapText(time),
+        if (group.length == 1)
+          _waitingRow(
+            group.single,
+            time,
+            handle: _MoveHandle(index: index, name: _nameOf(group.single)),
+          )
+        else ...[
+          _foldedRow(group, time, index),
+          if (_unfoldedRuns.contains(group.first.routineRun))
+            Padding(
+              padding: const EdgeInsets.only(left: 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final line in group) _waitingRow(line, times[line.syncId]),
+                  _runActions(
+                    _waitingOfRun(day, group.first.routineRun),
+                    showsTomorrow: showsTomorrow,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _waitingRow(PlanLine line, LineTime? time, {Widget? handle}) {
     final fixed = fixedTimeOf(line);
-    final startsAt = time?.start ?? fixed;
-    final row = PlanLineBox(
-      time: startsAt == null ? '–' : formatTimeOfDay(startsAt),
+    return PlanLineBox(
+      time: _startText(line, time),
       color: _colorOf(line),
       title: _nameOf(line),
       detail: _details([if (fixed != null) 'fixed ${formatTimeOfDay(fixed)}', _noteText(line)]),
       trailing: _minutesText(line),
       onTap: () => showPlanLineSheet(context, ref, line),
-      control: _MoveHandle(index: index, name: _nameOf(line)),
+      control: handle,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [if (time != null) _GapText(time), row],
+  }
+
+  Widget _foldedRow(List<PlanLine> run, LineTime? time, int index) {
+    final id = run.first.routineRun!;
+    final name = run.first.routineName ?? 'Routine';
+    final isUnfolded = _unfoldedRuns.contains(id);
+    return PlanLineBox(
+      time: _startText(run.first, time),
+      color: neo(context).line,
+      title: '${isUnfolded ? '▾' : '▸'} $name',
+      detail: '${run.length} steps · ${run.map(_nameOf).join(', ')}',
+      trailing: minutesText(totalMinutesOf(run.map((line) => line.minutes))),
+      onTap: () => setState(() => isUnfolded ? _unfoldedRuns.remove(id) : _unfoldedRuns.add(id)),
+      control: _MoveHandle(index: index, name: name),
     );
+  }
+
+  /// The step that is Next too, which the card shows and not the fold.
+  List<PlanLine> _waitingOfRun(PlannedDay day, String? run) => [
+    for (final line in day.waiting)
+      if (line.routineRun == run) line,
+  ];
+
+  Widget _runActions(List<PlanLine> run, {required bool showsTomorrow}) {
+    final today = planDayOf(DateTime.now());
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        NeoLink('DROP ALL', onTap: () => dropPlanLines(context, ref, run)),
+        NeoLink(
+          showsTomorrow ? 'ALL TO TODAY' : 'ALL TO TOMORROW',
+          onTap: () => ref
+              .read(planControllerProvider)
+              .moveToDay(run, showsTomorrow ? today : planDayAfter(today)),
+        ),
+      ],
+    );
+  }
+
+  String _startText(PlanLine line, LineTime? time) {
+    final startsAt = time?.start ?? fixedTimeOf(line);
+    return startsAt == null ? '–' : formatTimeOfDay(startsAt);
   }
 
   Color _colorOf(PlanLine line) => parseHexColor(_book.activityOf(line).color);
@@ -255,8 +331,7 @@ class _PlanListState extends ConsumerState<_PlanList> {
 
 String? _noteText(PlanLine line) => line.note == null ? null : '✎ ${line.note}';
 
-String _minutesText(PlanLine line) =>
-    line.minutes == null ? '' : formatPlannedSpan(Duration(minutes: line.minutes!));
+String _minutesText(PlanLine line) => minutesText(line.minutes ?? 0);
 
 String _details(List<String?> parts) => parts.nonNulls.join(' · ');
 
@@ -351,7 +426,10 @@ class _LeftBox extends ConsumerWidget {
             onPressed: () => dropPlanLines(context, ref, [line]),
             icon: Text('✕', style: mono(context, size: 15, weight: FontWeight.w800)),
           ),
-          _GreenButton(label: 'BRING', onTap: () => ref.read(planControllerProvider).bring([line])),
+          PlanGreenButton(
+            label: 'BRING',
+            onTap: () => ref.read(planControllerProvider).bring([line]),
+          ),
         ],
       ),
     );
@@ -366,38 +444,11 @@ class _BackButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
     padding: const EdgeInsets.all(5),
-    child: _GreenButton(
+    child: PlanGreenButton(
       label: 'BACK',
       onTap: () => ref.read(trackerControllerProvider).bringBack(paused),
     ),
   );
-}
-
-class _GreenButton extends StatelessWidget {
-  const _GreenButton({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = neo(context);
-    return NeoPressable(
-      onTap: onTap,
-      fill: t.brand,
-      shadowOffset: 0,
-      borderWidth: 2,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      child: Center(
-        widthFactor: 1,
-        heightFactor: 1,
-        child: Text(
-          label,
-          style: mono(context, size: 12, weight: FontWeight.w800, color: t.brandInk),
-        ),
-      ),
-    );
-  }
 }
 
 class _GapText extends StatelessWidget {
@@ -407,17 +458,17 @@ class _GapText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isLate = time.late.inMinutes > 0;
-    if (!isLate && time.free.inMinutes == 0) return const SizedBox.shrink();
+    final text = gapText(time);
+    if (text == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(left: 9, top: 2, bottom: 8),
       child: Text(
-        isLate ? '${formatPlannedSpan(time.late)} late' : 'free ${formatPlannedSpan(time.free)}',
+        text,
         style: mono(
           context,
           size: 11,
           weight: FontWeight.w700,
-          color: isLate ? neo(context).ink : neo(context).muted,
+          color: time.isLate ? neo(context).ink : neo(context).muted,
         ),
       ),
     );

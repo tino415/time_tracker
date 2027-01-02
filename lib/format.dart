@@ -58,6 +58,8 @@ String formatElapsedClock(Duration d) {
 String formatTimeOfDay(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+String formatMinuteOfDay(int minute) => formatTimeOfDay(DateTime(2000, 1, 1, 0, minute));
+
 /// Parse a typed time-of-day onto [onDay]: `14:05`, `14.05`, `1405` or `905`.
 /// Returns null for anything else, so the caller can leave the field alone
 /// rather than jumping to a time nobody asked for.
@@ -90,6 +92,8 @@ DateTime? parseTimeOfDay(String input, {required DateTime onDay}) {
 
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+String formatWeekday(DateTime d) => _weekdays[d.weekday - 1];
+
 /// `MON 18` — weekday plus day of month, for report rows whose month is already
 /// fixed by the week being shown.
 String formatWeekdayDay(DateTime d) => '${_weekdays[d.weekday - 1].toUpperCase()} ${d.day}';
@@ -97,7 +101,7 @@ String formatWeekdayDay(DateTime d) => '${_weekdays[d.weekday - 1].toUpperCase()
 /// `Tue` for the last six days, `29/12` for a day further back.
 String formatDayName(DateTime day, DateTime today) =>
     day.isAfter(DateTime(today.year, today.month, today.day - 7))
-    ? _weekdays[day.weekday - 1]
+    ? formatWeekday(day)
     : '${day.day}/${day.month}';
 
 /// Readable local timestamp: `14:05` today, `Mon 14:05` back through the last

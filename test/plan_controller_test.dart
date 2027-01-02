@@ -412,6 +412,12 @@ void main() {
     expect(lines.last.startsAt, 12 * 60 + 30);
   });
 
+  test('a routine saved from a day keeps the notes of its lines', () async {
+    await add(walk, minutes: 20, note: 'to the lake');
+    final saved = await controller.saveAsRoutine(await day(), name: 'Mine');
+    expect(saved.steps, [RoutineStep(activityId: walk, minutes: 20, note: 'to the lake')]);
+  });
+
   test('two changes of a routine at once are both kept', () async {
     final routine = await plan.createRoutine(
       name: 'Mine',

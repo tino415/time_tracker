@@ -2,14 +2,17 @@
 // and the plan beside it where the window is wide enough.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
 import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/domain/plan_day.dart';
 import 'package:time_tracker/domain/routine_step.dart';
+import 'package:time_tracker/format.dart';
 import 'package:time_tracker/phone/screens/now_screen.dart';
 import 'package:time_tracker/phone/screens/plan_screen.dart';
+import 'package:time_tracker/phone/widgets/plan_line_sheet.dart';
 import 'package:time_tracker/phone/widgets/plan_list.dart';
 
 import 'support/flow_harness.dart';
@@ -36,6 +39,27 @@ Future<void> Function(AppDatabase) _planned({String? day}) => (db) async {
     );
   }
 };
+
+/// Report running, nothing planned, and a saved Morning: Walk 20m, Email 25m at
+/// 07:30, Review and a step whose activity is gone.
+Future<void> _savedMorning(AppDatabase db) async {
+  await _planned()(db);
+  final plan = DriftPlanRepository(db);
+  final steps = [
+    for (final line in await plan.loadLines())
+      RoutineStep(
+        activityId: line.activityId,
+        minutes: line.minutes,
+        startsAt: line.minutes == 25 ? 7 * 60 + 30 : null,
+      ),
+    const RoutineStep(activityId: 'deleted'),
+  ];
+  await plan.createRoutine(name: 'Morning', steps: steps);
+  await plan.dropLines([for (final line in await plan.loadLines()) line.syncId]);
+}
+
+Future<List<Routine>> _routines(AppDatabase db) =>
+    (db.select(db.routines)..where((routine) => routine.deletedAt.isNull())).get();
 
 final _nextCard = find.byKey(const ValueKey('next-card'));
 
@@ -70,6 +94,20 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await settle(tester, frames: 2);
   await tester.tap(finder);
+  await settle(tester);
+}
+
+/// Drag the line of [moved] by its handle to above the line of [target].
+Future<void> _dragAbove(WidgetTester tester, String moved, String target) async {
+  final from = tester.getCenter(find.bySemanticsLabel('Move $moved'));
+  final to = tester.getCenter(find.bySemanticsLabel('Move $target')) - const Offset(0, 40);
+  final drag = await tester.startGesture(from);
+  await tester.pump(const Duration(milliseconds: 50));
+  for (var step = 1; step <= 10; step++) {
+    await drag.moveTo(Offset.lerp(from, to, step / 10)!);
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await drag.up();
   await settle(tester);
 }
 
@@ -143,19 +181,33 @@ void main() {
     await _openPlan(tester);
     expect(await _shownOrder(tester, db), ['Walk', 'Email', 'Review']);
 
-    final handle = tester.getCenter(find.bySemanticsLabel('Move Review'));
-    final nextHandle = tester.getCenter(find.bySemanticsLabel('Move Walk'));
-    final drag = await tester.startGesture(handle);
-    await tester.pump(const Duration(milliseconds: 50));
-    for (var step = 1; step <= 10; step++) {
-      await drag.moveTo(Offset.lerp(handle, nextHandle - const Offset(0, 40), step / 10)!);
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    await drag.up();
-    await settle(tester);
+    await _dragAbove(tester, 'Review', 'Walk');
 
     expect(await _shownOrder(tester, db), ['Review', 'Walk', 'Email']);
     expect(_inNext(find.text('Review')), findsOneWidget);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('a line dragged above a Next that is due goes before the rest', (tester) async {
+    final now = DateTime.now();
+    final db = await bootApp(
+      tester,
+      viewport: _phone,
+      seed: (db) async {
+        await _planned()(db);
+        final plan = DriftPlanRepository(db);
+        await plan.setLineFixedTime(
+          (await plan.loadLines()).last.syncId,
+          now.hour * 60 + now.minute,
+        );
+      },
+    );
+    await _openPlan(tester);
+    expect(await _shownOrder(tester, db), ['Review', 'Walk', 'Email']);
+
+    await _dragAbove(tester, 'Email', 'Review');
+    expect(await _shownOrder(tester, db), ['Review', 'Email', 'Walk']);
 
     await disposeApp(tester);
   });
@@ -167,7 +219,10 @@ void main() {
       seed: _planned(day: _yesterday),
     );
     expect(_inNext(find.text('Nothing planned today')), findsOneWidget);
-    expect(_inNext(find.textContaining('3 left from')), findsOneWidget);
+    expect(
+      _inNext(find.text('3 left from ${formatWeekday(dateOfPlanDay(_yesterday))}')),
+      findsOneWidget,
+    );
     await _openPlan(tester);
 
     final walk = (await _linesByName(db))['Walk']!;
@@ -218,6 +273,28 @@ void main() {
     await disposeApp(tester);
   });
 
+  testWidgets('a fixed time in the hour March skips is kept by the sheet', (tester) async {
+    final db = await bootApp(tester, viewport: _phone, seed: _planned());
+    await _openPlan(tester);
+    final plan = DriftPlanRepository(db);
+    final walk = (await _linesByName(db))['Walk']!;
+    final line = (await plan.addLines(
+      day: '2027-03-28',
+      steps: [RoutineStep(activityId: walk.activityId, startsAt: 2 * 60 + 30)],
+    )).single;
+
+    final list = tester.element(find.byType(PlanPane).first) as ConsumerStatefulElement;
+    final closed = showPlanLineSheet(list, list, line);
+    await settle(tester);
+    expect(find.text('02:30'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await closed;
+    expect((await plan.lineById(line.syncId))!.startsAt, 2 * 60 + 30);
+
+    await disposeApp(tester);
+  });
+
   testWidgets('at 899 px the plan is a page over Now, at 900 a column beside it', (tester) async {
     await bootApp(tester, viewport: const Size(899, 800), seed: _planned());
     expect(find.byType(PlanPane), findsNothing);
@@ -247,6 +324,110 @@ void main() {
     await _openPlan(tester);
     await openTab(tester, 'NOW');
     expect(find.byType(PlanScreen), findsNothing);
+    await disposeApp(tester);
+  });
+
+  testWidgets('a routine is added with one tap, as Next and one folded line', (tester) async {
+    final db = await bootApp(tester, viewport: _phone, seed: _savedMorning);
+    expect(_inNext(find.text('Nothing planned today')), findsOneWidget);
+
+    await _tap(tester, _inNext(find.text('+ Morning')));
+    final next = await DriftPlanRepository(db).loadLines();
+    expect({for (final line in next) line.routineName}, {'Morning'});
+    expect(next, hasLength(3));
+    expect(_inNext(find.textContaining(RegExp(r'Morning · \d of 3'))), findsOneWidget);
+    expect(_inNext(find.text('+ Morning')), findsNothing);
+
+    await _openPlan(tester);
+    expect(find.textContaining('2 steps · '), findsOneWidget);
+    expect(find.text('Review'), findsNothing);
+
+    await _tap(tester, find.text('▸ Morning'));
+    expect(find.text('▾ Morning'), findsOneWidget);
+    expect(find.text('Review'), findsOneWidget);
+
+    await _tap(tester, find.text('ALL TO TOMORROW'));
+    final days = [for (final line in await DriftPlanRepository(db).loadLines()) line.day];
+    expect(days, [_tomorrow, _tomorrow, _tomorrow]);
+
+    await tester.tap(find.text('TOMORROW'));
+    await settle(tester);
+    await _tap(tester, find.text('▾ Morning'));
+    await _tap(tester, find.text('▸ Morning'));
+    await _tap(tester, find.text('DROP ALL'));
+    expect(await DriftPlanRepository(db).loadLines(), isEmpty);
+    expect(find.text('dropped · 3 lines'), findsOneWidget);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('a routines page left open overnight saves the day it has become', (tester) async {
+    await bootApp(
+      tester,
+      viewport: _phone,
+      seed: _planned(day: _tomorrow),
+    );
+    await _openPlan(tester);
+    await _tap(tester, find.text('ROUTINES ›'));
+    expect(find.text('SAVE TODAY AS A ROUTINE'), findsNothing);
+
+    await tester.pump(const Duration(days: 1));
+    await settle(tester);
+    expect(find.text('SAVE TODAY AS A ROUTINE'), findsOneWidget);
+
+    await disposeApp(tester);
+  });
+
+  testWidgets('today is saved as a routine, edited and added to the day shown', (tester) async {
+    final db = await bootApp(tester, viewport: _phone, seed: _planned());
+    final plan = DriftPlanRepository(db);
+    await _openPlan(tester);
+    await _tap(tester, find.text('ROUTINES ›'));
+    await _tap(tester, find.text('SAVE TODAY AS A ROUTINE'));
+
+    final name = find.descendant(
+      of: find.byKey(const ValueKey('routine-name')),
+      matching: find.byType(TextField),
+    );
+    expect(tester.widget<TextField>(name).controller!.text, startsWith('My '));
+    await tester.enterText(name, 'Desk');
+    await _tap(tester, find.byTooltip('Drop the step').first);
+    await tester.enterText(find.byType(TextField).last, 'report 90');
+    await settle(tester, frames: 2);
+    await _tap(tester, find.text('ADD'));
+
+    final desk = (await _routines(db)).single;
+    expect(desk.name, 'Desk');
+    expect([for (final step in desk.steps) step.minutes], [25, null, 90]);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('3 steps · 1h 55m'), findsOneWidget);
+    await _tap(tester, find.text('+ TODAY'));
+    expect(find.text('Desk · added to today'), findsOneWidget);
+    expect(await plan.loadLines(), hasLength(6));
+
+    await _tap(tester, find.text('Desk'));
+    await _tap(tester, find.text('DELETE'));
+    expect(await _routines(db), isEmpty);
+    expect(await plan.loadLines(), hasLength(6));
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(PlanPane), findsOneWidget);
+    await disposeApp(tester);
+  });
+
+  testWidgets('beside the card the routines take the column of the plan', (tester) async {
+    await bootApp(tester, viewport: const Size(1100, 800), seed: _savedMorning);
+    await _tap(tester, find.text('ROUTINES ›'));
+    expect(find.byType(PlanPane), findsNothing);
+    expect(find.text('▶ START NOW'), findsOneWidget);
+    expect(find.text('Morning'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(PlanPane), findsOneWidget);
     await disposeApp(tester);
   });
 }

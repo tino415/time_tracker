@@ -8,6 +8,7 @@ import '../data/database.dart' show Activity;
 import '../data/manual_sync.dart';
 import '../data/newest_blocks.dart';
 import '../data/paused_blocks.dart';
+import '../data/phone_plan.dart';
 import '../data/providers.dart';
 import '../data/sync_service.dart';
 import '../data/wear_sync.dart';
@@ -342,6 +343,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
           ],
         ),
         const SizedBox(height: 6),
+        _nextTile(canSwap: canPause),
         if (canPause) ...[openRecent, const SizedBox(height: 6)],
         for (final a in bookmarked) ...[
           _ActivityTile(
@@ -390,6 +392,64 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         if (!_confirm('interrupted')) return;
         ref.read(wearSyncProvider).requestInterrupt();
       },
+    );
+  }
+
+  /// What the phone's plan has next. The first tap turns it into the choice
+  /// between leaving what runs waiting and finishing it.
+  Widget _nextTile({required bool canSwap}) {
+    final waiting = ref.watch(phonePlanWaitingProvider).valueOrNull ?? const [];
+    if (waiting.isEmpty) return const SizedBox.shrink();
+    return SecondTicker(
+      period: const Duration(minutes: 1),
+      builder: (context, now) {
+        final next = nextOfPlan(waiting, now);
+        if (next == null) return const SizedBox.shrink();
+        final id = 'next-${next.id}';
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: _armed == id
+              ? _swapOrStart(next, canSwap: canSwap)
+              : _ActivityTile(
+                  key: ValueKey(id),
+                  verb: 'NEXT',
+                  name: next.activity.name,
+                  sub: nextTileText(next, now),
+                  color: parseHexColor(next.activity.color),
+                  selected: false,
+                  onTap: () => _confirm(id),
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _swapOrStart(WearPlanLine line, {required bool canSwap}) {
+    void start({required bool pauses}) {
+      _confirm('next-${line.id}');
+      ref.read(wearSyncProvider).requestStartLine(line.id, pauses: pauses);
+    }
+
+    return Row(
+      children: [
+        if (canSwap) ...[
+          Expanded(
+            child: _ChoiceTile(
+              key: const ValueKey('next-swap'),
+              label: '⇅ SWAP',
+              onTap: () => start(pauses: true),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: _ChoiceTile(
+            key: const ValueKey('next-start'),
+            label: '▶ START',
+            onTap: () => start(pauses: false),
+          ),
+        ),
+      ],
     );
   }
 
@@ -449,7 +509,7 @@ class _WatchHomeState extends ConsumerState<_WatchHome> {
         const SizedBox(height: 6),
         _MenuRow(
           key: const ValueKey('menu-swap'),
-          label: 'swap current action',
+          label: 'change activity',
           onTap: () => _show(_WatchPane.swap),
         ),
         const SizedBox(height: 6),
@@ -933,6 +993,32 @@ class _MenuRow extends StatelessWidget {
             ),
             Text('›', style: mono(context, size: 12, weight: FontWeight.w800)),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One of the answers an armed tile asks for, in the colour of an armed tile.
+class _ChoiceTile extends StatelessWidget {
+  const _ChoiceTile({super.key, required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = neo(context);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
+        alignment: Alignment.center,
+        color: t.brand,
+        child: Text(
+          label,
+          style: mono(context, size: 13, weight: FontWeight.w800, color: t.brandInk),
         ),
       ),
     );

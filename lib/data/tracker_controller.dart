@@ -131,7 +131,7 @@ class TrackerController {
     if (current == null) return;
     final ids = await _changes.activityIdsForChange(current.syncId);
     if (ids.length != 1) return;
-    final taken = await _takenWithName(current.syncId, ids.single);
+    final taken = await takenWithName(current.syncId, ids.single);
     if (taken != null) await _changes.setOpening(current.syncId, taken);
   }
 
@@ -139,22 +139,14 @@ class TrackerController {
   /// that is the running block and the next line's activity. The note and the
   /// plan it has stay, and a line it was started from stays too while the name
   /// is that line's.
-  Future<BlockOpening?> _takenWithName(String changeId, String activityId) async {
+  Future<BlockOpening?> takenWithName(String changeId, String activityId) async {
     final current = await _changes.currentChange();
     if (current == null || current.syncId != changeId) return null;
     final ownLineId = current.planLineId;
     final ownLine = ownLineId == null ? null : await _plan?.lineById(ownLineId);
     if (ownLine?.activityId == activityId) return null;
     final next = await _nextLineOf(activityId, DateTime.now());
-    if (next == null) return null;
-
-    final offered = BlockOpening.ofLine(next, at: current.changedAt);
-    final hasNote = current.comment?.isNotEmpty ?? false;
-    return BlockOpening(
-      comment: hasNote ? current.comment : offered.comment,
-      plannedEnd: current.plannedEnd ?? offered.plannedEnd,
-      planLineId: next.syncId,
-    );
+    return next == null ? null : BlockOpening.joining(current, next);
   }
 
   /// True when the open block tracks exactly [activityId] and nothing else.
@@ -324,7 +316,7 @@ class TrackerController {
       block.change.syncId,
       from,
       to,
-      takes: becomesOne ? await _takenWithName(block.change.syncId, to) : null,
+      takes: becomesOne ? await takenWithName(block.change.syncId, to) : null,
     );
     await _activities.touchUsed(to, DateTime.now());
   }
@@ -339,7 +331,7 @@ class TrackerController {
     await _changes.setChangeActivity(
       changeId,
       activityId,
-      takes: await _takenWithName(changeId, activityId),
+      takes: await takenWithName(changeId, activityId),
     );
     await _activities.touchUsed(activityId, DateTime.now());
   }
@@ -458,6 +450,6 @@ final trackerControllerProvider = Provider<TrackerController>((ref) {
   return TrackerController(
     ref.watch(activityRepositoryProvider),
     ref.watch(changeRepositoryProvider),
-    plan: ref.watch(nextLineSourceProvider),
+    plan: ref.watch(plannedDaysProvider),
   );
 });

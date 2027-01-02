@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/block.dart';
 import '../domain/plan.dart';
 import 'plan_alerts.dart';
+import 'plan_book.dart';
 import 'providers.dart';
 
 /// Keeps this device's one alert equal to what the running block is due.
@@ -20,8 +21,8 @@ class PlanAlertService {
   /// alert this app armed before it was last closed.
   bool _knowsWhatIsArmed = false;
 
-  void follow(Block? current) {
-    final due = planAlertFor(current, clock.now());
+  void follow(Block? current, {String? next}) {
+    final due = planAlertFor(current, clock.now(), next: next);
     if (_knowsWhatIsArmed && due == _armed) return;
     // The end has come but the platform may be late with the alert, and
     // cancelling now would drop it.
@@ -45,10 +46,13 @@ final planAlertsProvider = Provider<PlanAlerts>((ref) => createPlanAlerts());
 final planAlertServiceProvider = Provider<PlanAlertService>((ref) {
   final service = PlanAlertService(ref.watch(planAlertsProvider));
   void follow() {
-    if (ref.read(timelineLoadedProvider)) service.follow(ref.read(currentBlockProvider));
+    final book = ref.read(planBookProvider);
+    if (book == null) return;
+    final current = ref.read(currentBlockProvider);
+    service.follow(current, next: book.nextForAlertOf(current));
   }
 
-  ref.listen(timelineLoadedProvider, (_, _) => follow());
+  ref.listen(planBookProvider, (_, _) => follow());
   ref.listen(currentBlockProvider, (_, _) => follow(), fireImmediately: true);
   return service;
 });

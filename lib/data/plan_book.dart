@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/block.dart';
+import '../domain/plan.dart';
 import '../domain/plan_day.dart';
 import 'database.dart';
 import 'providers.dart';
@@ -26,6 +27,13 @@ class PlanBook {
     activityIds: activitiesById.keys.toSet(),
     now: now,
   );
+
+  /// What comes after [current] once its planned time is up, for its alert.
+  String? nextForAlertOf(Block? current) {
+    final plannedEnd = current?.change.plannedEnd;
+    final next = plannedEnd == null ? null : todayAt(plannedEnd).next;
+    return next == null ? null : nextForAlert(activityOf(next).name, next.minutes);
+  }
 
   LeftLines? leftAt(DateTime now) => leftFromLastDay(
     today: planDayOf(now),

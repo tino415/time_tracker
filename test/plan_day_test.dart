@@ -172,9 +172,10 @@ void main() {
       expect(_startOf(day, 'mail'), '10:40');
       expect(_startOf(day, 'lunch'), '12:30');
       expect(day.times.byLine['lunch']!.free, const Duration(hours: 1, minutes: 20));
-      expect(formatPlannedSpan(day.times.byLine['lunch']!.free), '1h 20m');
+      expect(gapText(day.times.byLine['lunch']!), 'free 1h 20m');
       expect(_startOf(day, 'read'), '13:10');
       expect(daySummaryText(day), '4 left · 2h · done 13:40');
+      expect(shortDaySummaryText(day), '4 left · done 13:40');
     });
 
     test('start at the planned end of what runs', () {
@@ -225,6 +226,7 @@ void main() {
       );
       expect(_startOf(day, 'lunch'), '13:00');
       expect(day.times.byLine['lunch']!.late, const Duration(minutes: 30));
+      expect(gapText(day.times.byLine['lunch']!), '30m late');
     });
 
     test('put a fixed line that is due in front of the rest', () {
@@ -452,5 +454,24 @@ void main() {
     ]);
     expect(routineStepText(lines[2], lines), 'Morning · 2 of 2');
     expect(routineStepText(lines[1], lines), isNull);
+  });
+
+  test('what is left of a routine folds into one group where its first line is', () {
+    final lines = inOrder([
+      line('walk', run: 'r', routine: 'Morning'),
+      line('mail'),
+      line('read', run: 'r', routine: 'Morning'),
+      line('tea', run: 's', routine: 'Morning'),
+    ]);
+    expect(
+      [
+        for (final group in foldRoutineRuns(lines)) [for (final line in group) line.activityId],
+      ],
+      [
+        ['walk', 'read'],
+        ['mail'],
+        ['tea'],
+      ],
+    );
   });
 }

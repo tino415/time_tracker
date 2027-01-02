@@ -239,6 +239,90 @@ void main() {
     });
   });
 
+  group('the plan', () {
+    const line = WearPlanLine(
+      id: 'line-1',
+      day: '2026-02-03',
+      activity: WearActivity(syncId: 'a', name: 'Walk', color: '#57A55A'),
+      note: 'round the lake',
+      minutes: 20,
+      startsAt: 750,
+      routineLabel: 'Morning · 2 of 3',
+    );
+
+    test('survives the wire', () {
+      final decoded =
+          roundTrip(const BookmarkSnapshot(activities: [], next: [line])) as BookmarkSnapshot;
+
+      final next = decoded.next!.single;
+      expect(next.id, 'line-1');
+      expect(next.day, '2026-02-03');
+      expect(next.activity, line.activity);
+      expect(next.note, 'round the lake');
+      expect(next.minutes, 20);
+      expect(next.startsAt, 750);
+      expect(next.routineLabel, 'Morning · 2 of 3');
+    });
+
+    test('an empty one is not the same as none', () {
+      final empty = roundTrip(const BookmarkSnapshot(activities: [], next: [])) as BookmarkSnapshot;
+      final none = roundTrip(const BookmarkSnapshot(activities: [])) as BookmarkSnapshot;
+      expect(empty.next, isEmpty);
+      expect(none.next, isNull);
+    });
+
+    test('a line it cannot read is left out', () {
+      final decoded = BookmarkSnapshot.fromPayload({
+        'activities': const <Object?>[],
+        'next': [
+          {...line.toPayload(), 'day': 'someday'},
+          {...line.toPayload(), 'activity': null},
+          'junk',
+          line.toPayload(),
+        ],
+      });
+      expect(decoded.next!.single.id, 'line-1');
+    });
+
+    test('the line of a block travels with it, and is not sent when there is none', () {
+      final at = DateTime.fromMillisecondsSinceEpoch(1770000000000);
+      final requests = [
+        (String? id) => SwitchRequest(changeSyncId: 'c', activityId: 'a', at: at, planLineId: id),
+        (String? id) =>
+            AssignRequest(changeSyncId: 'c', activityId: 'a', version: 2, planLineId: id),
+      ];
+      for (final request in requests) {
+        final sent = switch (roundTrip(request('line-1'))) {
+          SwitchRequest(:final planLineId) || AssignRequest(:final planLineId) => planLineId,
+          _ => null,
+        };
+        expect(sent, 'line-1');
+        expect(request(null).toPayload(), isNot(contains('planLineId')));
+      }
+    });
+
+    test('the line of the running block and of a paused one is in the snapshot', () {
+      final at = DateTime.fromMillisecondsSinceEpoch(1770000000000);
+      final block = PastBlock(changeId: 'p', startedAt: at, activities: [line.activity]);
+      final decoded =
+          roundTrip(
+                BookmarkSnapshot(
+                  activities: const [],
+                  current: CurrentBlock(
+                    changeId: 'c',
+                    startedAt: at,
+                    activity: line.activity,
+                    planLineId: 'line-1',
+                  ),
+                  paused: [WearPausedBlock(block: block, closedBy: block, planLineId: 'line-2')],
+                ),
+              )
+              as BookmarkSnapshot;
+      expect(decoded.current!.planLineId, 'line-1');
+      expect(decoded.paused!.single.planLineId, 'line-2');
+    });
+  });
+
   group('SwitchRequest', () {
     test('round-trips, keeping the instant exact', () {
       final at = DateTime.fromMillisecondsSinceEpoch(1770000000123);

@@ -13,6 +13,27 @@ import 'neo.dart';
 
 const _offeredWhileTyping = 4;
 
+/// [child] over an add [bar] that gives way when the window is short.
+class AboveAddBar extends StatelessWidget {
+  const AboveAddBar({super.key, required this.child, required this.bar});
+
+  final Widget child;
+  final PlanAddBar bar;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, pane) => Column(
+      children: [
+        Expanded(child: child),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: pane.maxHeight),
+          child: SingleChildScrollView(reverse: true, child: bar),
+        ),
+      ],
+    ),
+  );
+}
+
 /// The field a line or a routine step is typed into: "walk 20" or
 /// "lunch 12:30 40", with what it matches above it.
 class PlanAddBar extends ConsumerStatefulWidget {

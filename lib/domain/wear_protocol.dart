@@ -43,6 +43,66 @@ class WearActivity {
   int get hashCode => Object.hash(syncId, name, color);
 }
 
+/// A line of the phone's plan that still waits, with its whole activity, which
+/// may not be a bookmark.
+class WearPlanLine {
+  const WearPlanLine({
+    required this.id,
+    required this.day,
+    required this.activity,
+    this.note,
+    this.minutes,
+    this.startsAt,
+    this.routineLabel,
+  });
+
+  final String id;
+
+  /// `YYYY-MM-DD`, as the phone stores it.
+  final String day;
+  final WearActivity activity;
+  final String? note;
+  final int? minutes;
+
+  /// Minute of the day.
+  final int? startsAt;
+
+  /// `Morning · 2 of 3`, which takes the steps already done to count.
+  final String? routineLabel;
+
+  Map<String, Object?> toPayload() => {
+    'id': id,
+    'day': day,
+    'activity': activity.toPayload(),
+    'note': note,
+    'minutes': minutes,
+    'startsAt': startsAt,
+    'routineLabel': routineLabel,
+  };
+
+  static WearPlanLine? fromPayload(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final day = raw['day'];
+    final activity = WearActivity.fromPayload(raw['activity']);
+    final note = raw['note'];
+    final minutes = raw['minutes'];
+    final startsAt = raw['startsAt'];
+    final routineLabel = raw['routineLabel'];
+    if (id is! String || id.isEmpty || activity == null) return null;
+    if (day is! String || DateTime.tryParse(day) == null) return null;
+    return WearPlanLine(
+      id: id,
+      day: day,
+      activity: activity,
+      note: note is String ? note : null,
+      minutes: minutes is int ? minutes : null,
+      startsAt: startsAt is int ? startsAt : null,
+      routineLabel: routineLabel is String ? routineLabel : null,
+    );
+  }
+}
+
 sealed class WearMessage {
   const WearMessage();
 
@@ -135,6 +195,7 @@ class CurrentBlock {
     this.comment,
     this.plannedEnd,
     this.namesPlan = true,
+    this.planLineId,
   });
 
   final String changeId;
@@ -145,6 +206,9 @@ class CurrentBlock {
 
   /// False from a sender too old to say, whose block may well have a plan.
   final bool namesPlan;
+
+  /// The line of the plan this block was started from.
+  final String? planLineId;
 
   /// The sender's version of this change row, so the receiver's copy lands on
   /// the sender's counter instead of the column default. Two devices can only
@@ -163,6 +227,7 @@ class CurrentBlock {
     'version': version,
     'comment': comment,
     if (namesPlan) 'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
+    if (planLineId != null) 'planLineId': planLineId,
   };
 
   static CurrentBlock? fromPayload(Object? raw) {
@@ -182,6 +247,7 @@ class CurrentBlock {
       comment: comment is String ? comment : null,
       plannedEnd: _instant(raw['plannedEnd']),
       namesPlan: raw.containsKey('plannedEnd'),
+      planLineId: _idIn(raw['planLineId']),
     );
   }
 }
@@ -238,16 +304,23 @@ class PastBlock {
 /// closed it: the end is what the minutes left are counted from, and the watch
 /// derives it from the next boundary like every other end.
 class WearPausedBlock {
-  const WearPausedBlock({required this.block, required this.closedBy, this.plannedEnd});
+  const WearPausedBlock({
+    required this.block,
+    required this.closedBy,
+    this.plannedEnd,
+    this.planLineId,
+  });
 
   final PastBlock block;
   final PastBlock closedBy;
   final DateTime? plannedEnd;
+  final String? planLineId;
 
   Map<String, Object?> toPayload() => {
     'block': block.toPayload(),
     'closedBy': closedBy.toPayload(),
     'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
+    if (planLineId != null) 'planLineId': planLineId,
   };
 
   static WearPausedBlock? fromPayload(Object? raw) {
@@ -259,9 +332,12 @@ class WearPausedBlock {
       block: block,
       closedBy: closedBy,
       plannedEnd: _instant(raw['plannedEnd']),
+      planLineId: _idIn(raw['planLineId']),
     );
   }
 }
+
+String? _idIn(Object? raw) => raw is String && raw.isNotEmpty ? raw : null;
 
 DateTime? _instant(Object? raw) => raw is int ? DateTime.fromMillisecondsSinceEpoch(raw) : null;
 
@@ -279,6 +355,7 @@ class BookmarkSnapshot extends WearMessage {
     this.acceptsPause = false,
     this.paused,
     this.pausedComplete = true,
+    this.next,
     this.credentialVersion = 0,
   });
 
@@ -307,6 +384,10 @@ class BookmarkSnapshot extends WearMessage {
   /// False when [paused] was cut, so a block older than its last entry may wait
   /// without being in it.
   final bool pausedComplete;
+
+  /// What waits of the plan of today and tomorrow, in its order, or null from a
+  /// sender that has no plan, which is not the same as an empty one.
+  final List<WearPlanLine>? next;
 
   /// How many times the sender's account has been granted or revoked — the
   /// number only, never the token.
@@ -356,6 +437,7 @@ class BookmarkSnapshot extends WearMessage {
     'acceptsPause': acceptsPause,
     if (paused case final paused?) 'paused': [for (final p in paused) p.toPayload()],
     'pausedComplete': pausedComplete,
+    if (next case final next?) 'next': [for (final line in next) line.toPayload()],
     'credentialVersion': credentialVersion,
   };
 
@@ -368,6 +450,7 @@ class BookmarkSnapshot extends WearMessage {
     final paused = rawPaused is List
         ? [for (final entry in rawPaused) ?WearPausedBlock.fromPayload(entry)]
         : null;
+    final rawNext = payload['next'];
     final version = payload['credentialVersion'];
     return BookmarkSnapshot(
       // Unparseable entries are skipped rather than failing the whole snapshot:
@@ -381,6 +464,9 @@ class BookmarkSnapshot extends WearMessage {
       pausedComplete:
           payload['pausedComplete'] != false &&
           (rawPaused is! List || paused!.length == rawPaused.length),
+      next: rawNext is List
+          ? [for (final entry in rawNext) ?WearPlanLine.fromPayload(entry)]
+          : null,
       // A peer too old to advertise one reads as 0, which is never newer than
       // anything — so an older phone simply never prompts a fetch, rather than
       // prompting one that cannot be answered.
@@ -404,6 +490,7 @@ class SwitchRequest extends WearMessage {
     this.pauses = false,
     this.resumes,
     this.plannedEnd,
+    this.planLineId,
     this.alarmTitle,
     this.alarmBody,
   });
@@ -423,6 +510,9 @@ class SwitchRequest extends WearMessage {
   final String? resumes;
   final DateTime? plannedEnd;
 
+  /// The line of the plan this block is started from.
+  final String? planLineId;
+
   /// What the phone's alarm says at [plannedEnd]. The native side arms it while
   /// the app is closed, with no database to read the name from.
   final String? alarmTitle;
@@ -441,6 +531,7 @@ class SwitchRequest extends WearMessage {
     'pauses': pauses,
     'resumes': resumes,
     'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
+    if (planLineId != null) 'planLineId': planLineId,
     'alarmTitle': alarmTitle,
     'alarmBody': alarmBody,
   };
@@ -450,7 +541,6 @@ class SwitchRequest extends WearMessage {
     final activityId = payload['activityId'];
     final at = payload['at'];
     final comment = payload['comment'];
-    final resumes = payload['resumes'];
     final alarmTitle = payload['alarmTitle'];
     final alarmBody = payload['alarmBody'];
     if (changeSyncId is! String || changeSyncId.isEmpty) return null;
@@ -462,8 +552,9 @@ class SwitchRequest extends WearMessage {
       at: DateTime.fromMillisecondsSinceEpoch(at),
       comment: comment is String ? comment : null,
       pauses: payload['pauses'] == true,
-      resumes: resumes is String && resumes.isNotEmpty ? resumes : null,
+      resumes: _idIn(payload['resumes']),
       plannedEnd: _instant(payload['plannedEnd']),
+      planLineId: _idIn(payload['planLineId']),
       alarmTitle: alarmTitle is String ? alarmTitle : null,
       alarmBody: alarmBody is String ? alarmBody : null,
     );
@@ -511,6 +602,8 @@ class AssignRequest extends WearMessage {
     required this.changeSyncId,
     required this.activityId,
     required this.version,
+    this.planLineId,
+    this.alarm,
   });
 
   static const kind = 'assign';
@@ -521,6 +614,11 @@ class AssignRequest extends WearMessage {
   /// The sender's row version *after* it made this edit. See [RetimeRequest].
   final int version;
 
+  /// The line of the plan the block took on with its name.
+  final String? planLineId;
+
+  final AssignAlarm? alarm;
+
   @override
   String get type => kind;
 
@@ -529,6 +627,8 @@ class AssignRequest extends WearMessage {
     'changeSyncId': changeSyncId,
     'activityId': activityId,
     'version': version,
+    if (planLineId != null) 'planLineId': planLineId,
+    ...?alarm?.toPayload(),
   };
 
   static AssignRequest? fromPayload(Map<Object?, Object?> payload) {
@@ -538,7 +638,46 @@ class AssignRequest extends WearMessage {
     if (changeSyncId is! String || changeSyncId.isEmpty) return null;
     if (activityId is! String || activityId.isEmpty) return null;
     if (version is! int) return null;
-    return AssignRequest(changeSyncId: changeSyncId, activityId: activityId, version: version);
+    return AssignRequest(
+      changeSyncId: changeSyncId,
+      activityId: activityId,
+      version: version,
+      planLineId: _idIn(payload['planLineId']),
+      alarm: AssignAlarm.fromPayload(payload),
+    );
+  }
+}
+
+/// The planned end a block took on with its name, and what the phone's alarm says
+/// then. The native side reads it under the keys of a [SwitchRequest].
+class AssignAlarm {
+  const AssignAlarm({
+    required this.startedAt,
+    required this.plannedEnd,
+    required this.title,
+    required this.body,
+  });
+
+  final DateTime startedAt;
+  final DateTime plannedEnd;
+  final String title;
+  final String body;
+
+  Map<String, Object?> toPayload() => {
+    'at': startedAt.millisecondsSinceEpoch,
+    'plannedEnd': plannedEnd.millisecondsSinceEpoch,
+    'alarmTitle': title,
+    'alarmBody': body,
+  };
+
+  static AssignAlarm? fromPayload(Map<Object?, Object?> payload) {
+    final startedAt = _instant(payload['at']);
+    final plannedEnd = _instant(payload['plannedEnd']);
+    final title = payload['alarmTitle'];
+    final body = payload['alarmBody'];
+    if (startedAt == null || plannedEnd == null) return null;
+    if (title is! String || body is! String) return null;
+    return AssignAlarm(startedAt: startedAt, plannedEnd: plannedEnd, title: title, body: body);
   }
 }
 

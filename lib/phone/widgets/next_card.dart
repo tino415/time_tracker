@@ -11,6 +11,7 @@ import '../now_page.dart';
 import 'neo.dart';
 import 'plan_actions.dart';
 import 'plan_line_sheet.dart';
+import 'routine_chips.dart';
 
 /// Next on the Now screen: the card, and the way to the rest of the plan.
 class NextSection extends ConsumerWidget {
@@ -61,13 +62,19 @@ class NextCard extends ConsumerWidget {
       decoration: neo(context).card(shadowOffset: 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [if (next == null) _nothing(context) else ..._line(context, ref, next), ?footer],
+        children: [
+          if (next == null) _nothing(context, ref) else ..._line(context, ref, next),
+          ?footer,
+        ],
       ),
     );
   }
 
-  Widget _nothing(BuildContext context) {
+  Widget _nothing(BuildContext context, WidgetRef ref) {
     final left = book.leftAt(day.now);
+    final routines = footer == null || day.lines.isNotEmpty
+        ? const <Widget>[]
+        : routineChips(ref, toToday: true);
     return Padding(
       padding: const EdgeInsets.all(11),
       child: Column(
@@ -79,6 +86,11 @@ class NextCard extends ConsumerWidget {
           ),
           if (left != null && footer != null)
             Text(leftText(left, day.now), style: mono(context, size: 12, weight: FontWeight.w700)),
+          if (routines.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 9, runSpacing: 9, children: routines),
+            const SizedBox(height: 3),
+          ],
         ],
       ),
     );

@@ -12,20 +12,21 @@ class PlanScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => Column(
     children: [
-      PageHeader(
-        title: 'PLAN',
-        onBack: () => ref.read(nowPageProvider.notifier).state = NowPage.card,
-      ),
+      PageHeader(title: 'PLAN', onBack: () => leaveNowPage(ref)),
       const Expanded(child: PlanPane()),
     ],
   );
 }
 
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.title, required this.onBack});
+  PageHeader({Key? key, required String title, required VoidCallback onBack})
+    : this.custom(key: key, title: PageTitle(title), onBack: onBack);
 
-  final String title;
+  const PageHeader.custom({super.key, required this.title, required this.onBack, this.trailing});
+
+  final Widget title;
   final VoidCallback onBack;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -43,11 +44,20 @@ class PageHeader extends StatelessWidget {
             onPressed: onBack,
             icon: Text('‹', style: mono(context, size: 20, weight: FontWeight.w800)),
           ),
-          Expanded(
-            child: Text(title, style: mono(context, size: 15, weight: FontWeight.w800)),
-          ),
+          Expanded(child: title),
+          ?trailing,
         ],
       ),
     );
   }
+}
+
+class PageTitle extends StatelessWidget {
+  const PageTitle(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(text, style: mono(context, size: 15, weight: FontWeight.w800));
 }

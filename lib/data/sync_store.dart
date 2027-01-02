@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../domain/sync_protocol.dart';
+import '../domain/wear_protocol.dart';
 import 'database.dart';
 import 'plan_records.dart';
 
@@ -29,6 +30,7 @@ class SyncStore {
   static const _tokenVersionKey = 'token_version';
   static const _peerAcceptsMergeKey = 'peer_accepts_merge';
   static const _peerAcceptsPauseKey = 'peer_accepts_pause';
+  static const _peerPlanKey = 'peer_plan';
   static const _plansOnlyHereKey = 'plans_only_here';
   static const _serverLacksPlansKey = 'server_lacks_plans';
 
@@ -179,6 +181,33 @@ class SyncStore {
         .into(_db.syncMeta)
         .insertOnConflictUpdate(SyncMetaCompanion.insert(key: key, value: '$value'));
   }
+
+  /// Watch side: what waited of the phone's plan in its last snapshot.
+  Future<List<WearPlanLine>> peerPlan() async => _peerPlanIn(await _peerPlanRow.getSingleOrNull());
+
+  Stream<List<WearPlanLine>> watchPeerPlan() => _peerPlanRow
+      .watchSingleOrNull()
+      .distinct((before, now) => before?.value == now?.value)
+      .map(_peerPlanIn);
+
+  Future<void> setPeerPlan(List<WearPlanLine> lines) async {
+    await _db
+        .into(_db.syncMeta)
+        .insertOnConflictUpdate(
+          SyncMetaCompanion.insert(
+            key: _peerPlanKey,
+            value: jsonEncode([for (final line in lines) line.toPayload()]),
+          ),
+        );
+  }
+
+  SimpleSelectStatement<$SyncMetaTable, SyncMetaData> get _peerPlanRow =>
+      _db.select(_db.syncMeta)..where((t) => t.key.equals(_peerPlanKey));
+
+  List<WearPlanLine> _peerPlanIn(SyncMetaData? row) => [
+    if (row != null)
+      for (final line in jsonDecode(row.value) as List) ?WearPlanLine.fromPayload(line),
+  ];
 
   /// Push the plan of [changeId] even where [pushesPlans] is false: this device
   /// made it and nobody else has it yet.

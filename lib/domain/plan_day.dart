@@ -83,6 +83,8 @@ class LineTime {
 
   /// How far past its fixed time it would start.
   final Duration late;
+
+  bool get isLate => late.inMinutes > 0;
 }
 
 class DayTimes {
@@ -352,6 +354,25 @@ String? routineStepText(PlanLine line, Iterable<PlanLine> linesOfDay) {
   return '${line.routineName ?? 'Routine'} · $step of ${run.length}';
 }
 
+/// [lines] in their order, with what is left of one run of a routine as a single
+/// group where its first line is.
+List<List<PlanLine>> foldRoutineRuns(Iterable<PlanLine> lines) {
+  final groups = <List<PlanLine>>[];
+  final byRun = <String, List<PlanLine>>{};
+  for (final line in lines) {
+    final run = line.routineRun;
+    final own = run == null ? null : byRun[run];
+    if (own != null) {
+      own.add(line);
+      continue;
+    }
+    final group = [line];
+    groups.add(group);
+    if (run != null) byRun[run] = group;
+  }
+  return groups;
+}
+
 /// `at 12:30` before its time, `12:30, now` on it and `12:30, 10m late` after.
 String? fixedTimeText(PlanLine line, DateTime now) {
   final fixed = fixedTimeOf(line);
@@ -379,3 +400,10 @@ String daySummaryText(PlannedDay day) => [
 /// `7 left · done 20:45`.
 String shortDaySummaryText(PlannedDay day) =>
     '${day.waiting.length} left · done ${formatTimeOfDay(day.times.end)}';
+
+/// `20m late` or `free 1h 20m`.
+String? gapText(LineTime time) => switch (time) {
+  LineTime(isLate: true) => '${formatPlannedSpan(time.late)} late',
+  LineTime(free: Duration(inMinutes: > 0)) => 'free ${formatPlannedSpan(time.free)}',
+  _ => null,
+};

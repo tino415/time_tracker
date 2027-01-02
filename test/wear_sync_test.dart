@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/repositories.dart';
 import 'package:time_tracker/data/sync_store.dart';
@@ -49,6 +50,7 @@ void main() {
         bridge: bridge,
         activities: activities,
         changes: changes,
+        plan: DriftPlanRepository(db),
         syncStore: SyncStore(db),
         outbox: WearOutboxStore(db),
         isWatch: isWatch,
@@ -1370,6 +1372,7 @@ void main() {
         bridge: phoneBridge,
         activities: phoneActivities,
         changes: phoneChanges,
+        plan: DriftPlanRepository(phoneDb),
         syncStore: SyncStore(phoneDb),
         outbox: WearOutboxStore(phoneDb),
         isWatch: false,

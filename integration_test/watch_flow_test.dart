@@ -16,12 +16,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/data/drift_plan_repository.dart';
 import 'package:time_tracker/data/drift_repositories.dart';
 import 'package:time_tracker/data/sync_store.dart';
 import 'package:time_tracker/data/wear_outbox.dart';
 import 'package:time_tracker/data/providers.dart';
 import 'package:time_tracker/data/wear_bridge.dart';
 import 'package:time_tracker/data/wear_sync.dart';
+import 'package:time_tracker/domain/plan_day.dart';
 import 'package:time_tracker/domain/wear_protocol.dart';
 import 'package:time_tracker/watch/watch_app.dart';
 
@@ -90,6 +92,7 @@ void main() {
       bridge: bridge,
       activities: DriftActivityRepository(db),
       changes: DriftChangeRepository(db),
+      plan: DriftPlanRepository(db),
       syncStore: SyncStore(db),
       outbox: WearOutboxStore(db),
       isWatch: true,
@@ -139,6 +142,41 @@ void main() {
     expect(rows, hasLength(1));
     expect(bridge.sent.whereType<SwitchRequest>().single.changeSyncId, rows.single.syncId);
     expect(find.text('nothing tracked'), findsNothing);
+
+    // What the phone has planned next: one tap asks, the second starts it with
+    // the note and the line, and the tile is gone.
+    bridge.emit(
+      BookmarkSnapshot(
+        activities: const [
+          WearActivity(syncId: 'a', name: 'Deep work', color: '#4F8FEE'),
+          WearActivity(syncId: 'b', name: 'Email', color: '#EE7C4F'),
+        ],
+        acceptsPause: true,
+        next: [
+          WearPlanLine(
+            id: 'line-1',
+            day: planDayOf(DateTime.now()),
+            activity: const WearActivity(syncId: 'w', name: 'Walk', color: '#57A55A'),
+            note: 'round the lake',
+            minutes: 20,
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final nextTile = find.byKey(const ValueKey('next-line-1'));
+    await tester.scrollUntilVisible(nextTile, 40);
+    await tester.tap(nextTile);
+    await settle(tester);
+    expect(find.text('⇅ SWAP'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('next-start')));
+    await settle(tester);
+
+    final started = (await DriftChangeRepository(db).currentChange())!;
+    expect(started.planLineId, 'line-1');
+    expect(started.comment, 'round the lake');
+    expect(bridge.sent.whereType<SwitchRequest>().last.changeSyncId, started.syncId);
+    expect(nextTile, findsNothing);
 
     // Everything above rendered on the real watch screen without overflowing.
     expect(tester.takeException(), isNull);

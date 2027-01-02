@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS changes (
   comment      TEXT,
   planned_end  INTEGER,
   paused       INTEGER,
+  plan_line_id TEXT,
   version      INTEGER NOT NULL,
   deleted_at   INTEGER,
   -- The activity set travels inside its change and has no identity of its own,
@@ -56,6 +57,20 @@ CREATE TABLE IF NOT EXISTS changes (
   PRIMARY KEY (account_id, sync_id)
 );
 
+-- The lines of the plan and the routines. Their fields travel as one JSON body,
+-- so a new field needs no change here.
+CREATE TABLE IF NOT EXISTS records (
+  account_id   TEXT NOT NULL,
+  sync_id      TEXT NOT NULL,
+  kind         TEXT NOT NULL,
+  body         TEXT NOT NULL,
+  version      INTEGER NOT NULL,
+  deleted_at   INTEGER,
+  seq          INTEGER NOT NULL,
+  PRIMARY KEY (account_id, sync_id)
+);
+
 -- Every pull is "this account's rows with seq > cursor, oldest first".
 CREATE INDEX IF NOT EXISTS activities_seq ON activities (account_id, seq);
 CREATE INDEX IF NOT EXISTS changes_seq ON changes (account_id, seq);
+CREATE INDEX IF NOT EXISTS records_seq ON records (account_id, seq);

@@ -27,9 +27,10 @@ DateTime? plannedEndIfBroughtBackAt(DateTime at, Block paused) {
 
 /// `30m left · 09:35`, where the time is when the block was paused.
 String pausedRowText(Block paused, DateTime now) =>
-    [?_leftText(paused), formatTimestamp(paused.end!, now)].join(' · ');
+    [?timeLeftText(paused), formatTimestamp(paused.end!, now)].join(' · ');
 
-String? _leftText(Block paused) {
+/// `30m left` or `time is up`, or null for a block that had no plan.
+String? timeLeftText(Block paused) {
   final plannedEnd = paused.change.plannedEnd;
   if (plannedEnd == null) return null;
   return timeLeftOf(paused) == null ? 'time is up' : '${timeUntil(plannedEnd, paused.end!)} left';

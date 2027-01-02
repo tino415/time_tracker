@@ -257,7 +257,7 @@ class _ActivityRow extends StatelessWidget {
           // write.
           if (!unnamed) ...[
             _RowAction(
-              label: 'swap',
+              label: 'change',
               onTap: () async {
                 Navigator.pop(sheetContext);
                 final id = await pickOrCreateActivity(

@@ -126,10 +126,10 @@ void main() {
 
     await tester.tap(inScreen(NowScreen, find.text('⋯ EDIT BLOCK')));
     await settle(tester);
-    // The row's own swap, not a "change activity" verb that then asks which —
+    // The row's own change, not a "change activity" verb that then asks which —
     // on a single-activity block those are the same operation, and the row is
     // the one that does not have to ask.
-    await tester.tap(find.text('SWAP'));
+    await tester.tap(find.text('CHANGE'));
     await settle(tester);
     await tester.tap(find.text('Email').last); // the picker row
     await settle(tester);

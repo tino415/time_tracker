@@ -97,11 +97,11 @@ void main() {
     await disposeApp(tester);
   });
 
-  testWidgets('a row swaps itself without asking which', (tester) async {
+  testWidgets('a row changes its activity without asking which', (tester) async {
     final db = await bootApp(tester, viewport: _phone, seed: _seed);
     await _openBlockSheet(tester);
 
-    await tester.tap(find.text('SWAP'));
+    await tester.tap(find.text('CHANGE'));
     await settle(tester);
     await tester.tap(find.text('Beta').last);
     await settle(tester);

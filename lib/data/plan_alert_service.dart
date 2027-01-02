@@ -45,21 +45,13 @@ final planAlertsProvider = Provider<PlanAlerts>((ref) => createPlanAlerts());
 final planAlertServiceProvider = Provider<PlanAlertService>((ref) {
   final service = PlanAlertService(ref.watch(planAlertsProvider));
   void follow() {
-    if (ref.read(_timelineLoadedProvider)) service.follow(ref.read(currentBlockProvider));
+    if (ref.read(timelineLoadedProvider)) service.follow(ref.read(currentBlockProvider));
   }
 
-  ref.listen(_timelineLoadedProvider, (_, _) => follow());
+  ref.listen(timelineLoadedProvider, (_, _) => follow());
   ref.listen(currentBlockProvider, (_, _) => follow(), fireImmediately: true);
   return service;
 });
-
-/// Before all three have emitted, the running block looks absent or unnamed.
-final _timelineLoadedProvider = Provider<bool>(
-  (ref) =>
-      ref.watch(changesStreamProvider).hasValue &&
-      ref.watch(changeLinksStreamProvider).hasValue &&
-      ref.watch(activitiesStreamProvider).hasValue,
-);
 
 /// Whether this device may alert, or null until it has answered.
 final planAlertAccessProvider = NotifierProvider<PlanAlertAccessNotifier, PlanAlertAccess?>(

@@ -25,6 +25,8 @@
 // nothing to brute force, and this runs on every request.
 
 const MAX_PAGE = 500;
+const MAX_RECORD_BYTES = 64 * 1024;
+const RECORD_KINDS = new Set(['line', 'routine']);
 
 const API_PATHS = new Set(['/sync', '/export.csv', '/account']);
 
@@ -113,6 +115,7 @@ async function handleSync(request, env, account) {
   const cursor = Number.parseInt(body.cursor ?? '0', 10) || 0;
   const activities = Array.isArray(body.activities) ? body.activities : [];
   const changes = Array.isArray(body.changes) ? body.changes : [];
+  const records = Array.isArray(body.records) ? body.records.filter(validRecord) : null;
 
   const rejected = [];
   let seq = await nextSeq(env, account, activities.length + changes.length);
@@ -177,13 +180,14 @@ async function handleSync(request, env, account) {
     }
     await env.DB.prepare(
       `INSERT INTO changes
-         (account_id, sync_id, changed_at, comment, planned_end, paused, version, deleted_at, activity_ids, seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (account_id, sync_id, changed_at, comment, planned_end, paused, plan_line_id, version, deleted_at, activity_ids, seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(account_id, sync_id) DO UPDATE SET
          changed_at = excluded.changed_at,
          comment = excluded.comment,
          planned_end = CASE WHEN ? THEN excluded.planned_end ELSE changes.planned_end END,
          paused = CASE WHEN ? THEN excluded.paused ELSE changes.paused END,
+         plan_line_id = COALESCE(excluded.plan_line_id, changes.plan_line_id),
          version = excluded.version,
          deleted_at = excluded.deleted_at,
          activity_ids = excluded.activity_ids,
@@ -196,6 +200,7 @@ async function handleSync(request, env, account) {
         dto.comment ?? null,
         Number.isInteger(dto.plannedEnd) ? dto.plannedEnd : null,
         typeof dto.paused === 'boolean' ? Number(dto.paused) : null,
+        typeof dto.planLineId === 'string' ? dto.planLineId : null,
         dto.version,
         dto.deletedAt ?? null,
         JSON.stringify(Array.isArray(dto.activityIds) ? dto.activityIds : []),
@@ -206,29 +211,30 @@ async function handleSync(request, env, account) {
       .run();
   }
 
+  if (records?.length) rejected.push(...(await writeRecords(env, account, records)));
+
   // Pull everything past the client's cursor — including what it just pushed.
   // Echoing a push back costs one adopt (idempotent) and is what tells a client
   // whose row was rejected which version actually won.
-  const outActivities = await env.DB.prepare(
-    'SELECT * FROM activities WHERE account_id = ? AND seq > ? ORDER BY seq LIMIT ?',
-  )
-    .bind(account.id, cursor, MAX_PAGE)
-    .all();
-  const outChanges = await env.DB.prepare(
-    'SELECT * FROM changes WHERE account_id = ? AND seq > ? ORDER BY seq LIMIT ?',
-  )
-    .bind(account.id, cursor, MAX_PAGE)
-    .all();
+  // One batch, so that the lists are of one moment: a row written between two
+  // reads would otherwise move the cursor past one the earlier read missed.
+  const pageOf = (table) =>
+    env.DB.prepare(`SELECT * FROM ${table} WHERE account_id = ? AND seq > ? ORDER BY seq LIMIT ?`)
+      .bind(account.id, cursor, MAX_PAGE);
+  const pages = await env.DB.batch(
+    ['activities', 'changes', ...(records ? ['records'] : [])].map(pageOf),
+  );
+  const [outActivities, outChanges, outRecords] = pages;
 
-  const rows = [...(outActivities.results ?? []), ...(outChanges.results ?? [])];
-  // The cursor may only advance to where *both* lists are complete. They page
+  const rows = pages.flatMap(({ results }) => results ?? []);
+  // The cursor may only advance to where *every* list is complete. They page
   // independently, so the highest seq sent can belong to the list that fitted
-  // while the other was cut off at the limit — and moving past a row that was
+  // while another was cut off at the limit — and moving past a row that was
   // truncated away skips it permanently, because the cursor only goes forward.
   // Stopping short of one costs a re-delivery, which clients adopt idempotently.
   const lastSeqIfTruncated = ({ results }) =>
     (results ?? []).length === MAX_PAGE ? results[results.length - 1].seq : Infinity;
-  const complete = Math.min(lastSeqIfTruncated(outActivities), lastSeqIfTruncated(outChanges));
+  const complete = Math.min(...pages.map(lastSeqIfTruncated));
   const highest = rows.length ? Math.max(...rows.map((r) => r.seq)) : cursor;
   const nextCursor = Math.min(highest, complete);
 
@@ -236,9 +242,47 @@ async function handleSync(request, env, account) {
     cursor: String(nextCursor),
     activities: (outActivities.results ?? []).map(activityToDto),
     changes: (outChanges.results ?? []).map(changeToDto),
+    ...(outRecords ? { records: (outRecords.results ?? []).map(recordToDto) } : {}),
     rejected,
     hasMore: complete !== Infinity,
   });
+}
+
+/**
+ * Write [records] and take their positions in the account's order in one
+ * transaction: a device that syncs meanwhile sees all of them or none, and its
+ * cursor never passes one that is still to come.
+ *
+ * Returns the syncIds refused as stale.
+ */
+async function writeRecords(env, account, records) {
+  const reserve = env.DB.prepare('UPDATE accounts SET next_seq = next_seq + ? WHERE id = ?')
+    .bind(records.length, account.id);
+  const writes = records.map((dto, index) =>
+    env.DB.prepare(
+      `INSERT INTO records (account_id, sync_id, kind, body, version, deleted_at, seq)
+       VALUES (?, ?, ?, ?, ?, ?, (SELECT next_seq FROM accounts WHERE id = ?) - ?)
+       ON CONFLICT(account_id, sync_id) DO UPDATE SET
+         kind = excluded.kind,
+         body = excluded.body,
+         version = excluded.version,
+         deleted_at = excluded.deleted_at,
+         seq = excluded.seq
+       WHERE excluded.version >= records.version
+       RETURNING sync_id`,
+    ).bind(
+      account.id,
+      dto.syncId,
+      dto.kind,
+      JSON.stringify(dto.body),
+      dto.version,
+      dto.deletedAt ?? null,
+      account.id,
+      records.length - index,
+    ),
+  );
+  const [, ...written] = await env.DB.batch([reserve, ...writes]);
+  return records.filter((_, index) => !written[index].results?.length).map((dto) => dto.syncId);
 }
 
 /**
@@ -283,6 +327,20 @@ function validChange(dto) {
   );
 }
 
+function validRecord(dto) {
+  return (
+    dto &&
+    typeof dto.syncId === 'string' &&
+    dto.syncId.length > 0 &&
+    RECORD_KINDS.has(dto.kind) &&
+    dto.body !== null &&
+    typeof dto.body === 'object' &&
+    !Array.isArray(dto.body) &&
+    new TextEncoder().encode(JSON.stringify(dto.body)).length <= MAX_RECORD_BYTES &&
+    Number.isInteger(dto.version)
+  );
+}
+
 function activityToDto(row) {
   return {
     syncId: row.sync_id,
@@ -313,9 +371,20 @@ function changeToDto(row) {
     comment: row.comment,
     plannedEnd: row.planned_end,
     ...(row.paused === null ? {} : { paused: row.paused === 1 }),
+    ...(row.plan_line_id === null ? {} : { planLineId: row.plan_line_id }),
     version: row.version,
     deletedAt: row.deleted_at,
     activityIds,
+  };
+}
+
+function recordToDto(row) {
+  return {
+    syncId: row.sync_id,
+    kind: row.kind,
+    body: JSON.parse(row.body),
+    version: row.version,
+    deletedAt: row.deleted_at,
   };
 }
 

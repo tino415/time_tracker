@@ -11,6 +11,7 @@
 //   v4 -> v5  activities.aliases, the extra words an activity is searched by.
 //   v5 -> v6  activity_changes.planned_end, when a block should be done.
 //   v6 -> v7  activity_changes.paused, whether a block waits to be brought back.
+//   v7 -> v8  the plan: plan_lines, routines and activity_changes.plan_line_id.
 
 import 'dart:io';
 
@@ -19,6 +20,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:time_tracker/data/database.dart';
+import 'package:time_tracker/domain/routine_step.dart';
 
 /// The v1 shape of the schema. Later migrations run over *all* of it, so it has
 /// to be complete — a partial fixture would pass a migration that fails on a
@@ -71,12 +73,19 @@ File _writeV1(Directory dir, DateTime at) {
   return file;
 }
 
-/// Lets drift bring [file] up to date, then takes away what v7 added.
-Future<void> _upgradeToV6(File file) async {
+/// Lets drift bring [file] up to date, then takes away what v8 added.
+Future<void> _upgradeToV7(File file) async {
   final latest = AppDatabase.forTesting(NativeDatabase(file));
   await latest.select(latest.activityChanges).get();
   await latest.close();
 
+  _alter(file, 'DROP TABLE plan_lines', toVersion: 7);
+  _alter(file, 'DROP TABLE routines', toVersion: 7);
+  _alter(file, 'ALTER TABLE activity_changes DROP COLUMN plan_line_id', toVersion: 7);
+}
+
+Future<void> _upgradeToV6(File file) async {
+  await _upgradeToV7(file);
   _alter(file, 'ALTER TABLE activity_changes DROP COLUMN paused', toVersion: 6);
 }
 
@@ -196,5 +205,28 @@ void main() {
 
     await db.update(db.activityChanges).write(const ActivityChangesCompanion(paused: Value(true)));
     expect((await db.select(db.activityChanges).getSingle()).paused, isTrue);
+  });
+
+  test('v7 -> v8 makes room for a plan and reads everything from the server again', () async {
+    final file = _writeV1(dir, DateTime(2026, 1, 5, 9));
+    await _upgradeToV7(file);
+    final v7 = sqlite3.open(file.path);
+    v7.execute("INSERT INTO sync_meta (key, value) VALUES ('cursor', '42'), ('token', 'secret')");
+    v7.close();
+
+    final db = AppDatabase.forTesting(NativeDatabase(file));
+    addTearDown(db.close);
+
+    expect((await db.select(db.activityChanges).getSingle()).planLineId, isNull);
+    expect(await db.select(db.planLines).get(), isEmpty);
+    expect(await db.select(db.routines).get(), isEmpty);
+    final meta = await db.select(db.syncMeta).get();
+    expect({for (final row in meta) row.key: row.value}, {'token': 'secret'});
+
+    const steps = [RoutineStep(activityId: 'a1', minutes: 20, startsAt: 480)];
+    await db
+        .into(db.routines)
+        .insert(RoutinesCompanion.insert(syncId: 'r1', name: 'Morning', steps: steps));
+    expect((await db.select(db.routines).getSingle()).steps, steps);
   });
 }

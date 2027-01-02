@@ -137,6 +137,7 @@ class ChangeDto {
     this.plannedEnd,
     this.namesPlan = true,
     this.paused,
+    this.planLineId,
     this.deletedAt,
     this.activityIds = const [],
   });
@@ -154,6 +155,10 @@ class ChangeDto {
   /// then keeps the mark it holds.
   final bool? paused;
 
+  /// Null when the block was started from no line of the plan, or when the sender
+  /// does not know: the receiver then keeps the line it holds.
+  final String? planLineId;
+
   final int version;
   final DateTime? deletedAt;
   final List<String> activityIds;
@@ -164,6 +169,7 @@ class ChangeDto {
     'comment': comment,
     if (namesPlan) 'plannedEnd': plannedEnd?.millisecondsSinceEpoch,
     'paused': ?paused,
+    'planLineId': ?planLineId,
     'version': version,
     'deletedAt': deletedAt?.millisecondsSinceEpoch,
     'activityIds': activityIds,
@@ -184,6 +190,7 @@ class ChangeDto {
       plannedEnd: _millis(raw['plannedEnd']),
       namesPlan: raw.containsKey('plannedEnd'),
       paused: raw['paused'] is bool ? raw['paused'] as bool : null,
+      planLineId: raw['planLineId'] is String ? raw['planLineId'] as String : null,
       version: version,
       deletedAt: _millis(raw['deletedAt']),
       activityIds: [
@@ -195,23 +202,75 @@ class ChangeDto {
   }
 }
 
+/// A row whose fields travel as one [body], so the server needs no change of its
+/// database for a new field: a line of the plan or a routine.
+class RecordDto {
+  const RecordDto({
+    required this.syncId,
+    required this.kind,
+    required this.body,
+    required this.version,
+    this.deletedAt,
+  });
+
+  final String syncId;
+  final String kind;
+  final Map<String, Object?> body;
+  final int version;
+  final DateTime? deletedAt;
+
+  Map<String, Object?> toJson() => {
+    'syncId': syncId,
+    'kind': kind,
+    'body': body,
+    'version': version,
+    'deletedAt': deletedAt?.millisecondsSinceEpoch,
+  };
+
+  static RecordDto? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final syncId = raw['syncId'];
+    final kind = raw['kind'];
+    final body = raw['body'];
+    final version = raw['version'];
+    if (syncId is! String || syncId.isEmpty) return null;
+    if (kind is! String || body is! Map || version is! int) return null;
+    return RecordDto(
+      syncId: syncId,
+      kind: kind,
+      body: body.cast<String, Object?>(),
+      version: version,
+      deletedAt: _millis(raw['deletedAt']),
+    );
+  }
+}
+
 /// One round trip: everything we have to say, and where we last read up to.
 ///
 /// Push and pull share a request deliberately. A separate pull would need its
 /// own round trip and could interleave with a push, which is exactly when the
 /// "did my edit survive?" question gets hard to answer.
 class SyncRequest {
-  const SyncRequest({required this.cursor, this.activities = const [], this.changes = const []});
+  const SyncRequest({
+    required this.cursor,
+    this.activities = const [],
+    this.changes = const [],
+    this.records,
+  });
 
   /// Opaque server position; null on a first sync, which pulls everything.
   final String? cursor;
   final List<ActivityDto> activities;
   final List<ChangeDto> changes;
 
+  /// Null on a device that keeps no plan, which is then sent none either.
+  final List<RecordDto>? records;
+
   Map<String, Object?> toJson() => {
     'cursor': cursor,
     'activities': [for (final a in activities) a.toJson()],
     'changes': [for (final c in changes) c.toJson()],
+    if (records case final records?) 'records': [for (final r in records) r.toJson()],
   };
 }
 
@@ -220,6 +279,7 @@ class SyncResponse {
     required this.cursor,
     this.activities = const [],
     this.changes = const [],
+    this.records,
     this.rejected = const [],
     this.hasMore = false,
   });
@@ -227,6 +287,9 @@ class SyncResponse {
   final String cursor;
   final List<ActivityDto> activities;
   final List<ChangeDto> changes;
+
+  /// Null from a server that does not know records, which then took none of ours.
+  final List<RecordDto>? records;
 
   /// The server cut this page short; rows past [cursor] are waiting.
   final bool hasMore;
@@ -242,6 +305,7 @@ class SyncResponse {
     if (cursor is! String) return null;
     final activities = raw['activities'];
     final changes = raw['changes'];
+    final records = raw['records'];
     final rejected = raw['rejected'];
     return SyncResponse(
       cursor: cursor,
@@ -253,6 +317,7 @@ class SyncResponse {
         if (changes is List)
           for (final c in changes) ?ChangeDto.fromJson(c),
       ],
+      records: records is List ? [for (final r in records) ?RecordDto.fromJson(r)] : null,
       rejected: [
         if (rejected is List)
           for (final id in rejected)

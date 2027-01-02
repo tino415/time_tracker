@@ -1,3 +1,4 @@
+import '../domain/routine_step.dart';
 import '../domain/wear_protocol.dart';
 import 'database.dart';
 
@@ -74,13 +75,26 @@ typedef PausedChange = ({
   List<String> closedByActivityIds,
 });
 
-/// The paused block a new one brings back, and what the new one takes from it.
-class BroughtBack {
-  const BroughtBack({required this.changeId, this.comment, this.plannedEnd});
+/// What a block opens with, beside what it tracks.
+class BlockOpening {
+  const BlockOpening({this.comment, this.plannedEnd, this.planLineId});
 
-  final String changeId;
+  /// As [line] has it, with its minutes counted from [at].
+  BlockOpening.ofLine(PlanLine line, {required DateTime at})
+    : comment = line.note,
+      plannedEnd = line.minutes == null ? null : at.add(Duration(minutes: line.minutes!)),
+      planLineId = line.syncId;
+
   final String? comment;
   final DateTime? plannedEnd;
+  final String? planLineId;
+}
+
+/// The paused block a new one brings back, and what the new one takes from it.
+class BroughtBack extends BlockOpening {
+  const BroughtBack({required this.changeId, super.comment, super.plannedEnd, super.planLineId});
+
+  final String changeId;
 }
 
 /// What a peer says about a block's plan. A null [end] is a block with no plan,
@@ -103,7 +117,10 @@ abstract class ChangeRepository {
   /// One-shot read of the same rows, newest first. Edits that need a boundary's
   /// *neighbours* (moving one, merging into the previous block) read this rather
   /// than racing the stream.
-  Future<List<ActivityChange>> loadChanges({int? limit});
+  Future<List<ActivityChange>> loadChanges({int? limit, DateTime? since});
+
+  /// The live changes that carry one of [lineIds].
+  Future<List<ActivityChange>> loadChangesOfLines(Iterable<String> lineIds);
 
   /// The current (latest) change — its set is what's tracking now.
   Future<ActivityChange?> currentChange();
@@ -117,11 +134,13 @@ abstract class ChangeRepository {
   ///
   /// [pauses] marks the block this one closes, and [bringsBack] takes the mark
   /// off the block it names. Either is one write with the switch, so a device
-  /// that dies in between never keeps half of it.
+  /// that dies in between never keeps half of it. So is what the block
+  /// [opensWith].
   Future<ActivityChange> switchTo(
     String activityId, {
     DateTime? at,
     bool pauses = false,
+    BlockOpening? opensWith,
     BroughtBack? bringsBack,
   });
 
@@ -172,7 +191,8 @@ abstract class ChangeRepository {
   /// Returns true when a boundary was actually opened.
   ///
   /// [pauses] marks whichever block the boundary closes on *this* device, and
-  /// [resumes] is the paused block it brings back.
+  /// [resumes] is the paused block it brings back, whose plan line the new block
+  /// takes over when no [planLineId] says otherwise.
   Future<bool> applyRelayedSwitch({
     required String changeSyncId,
     required String activityId,
@@ -181,6 +201,7 @@ abstract class ChangeRepository {
     bool pauses = false,
     String? resumes,
     DateTime? plannedEnd,
+    String? planLineId,
   });
 
   /// Adopt a peer's merge: the boundary it deleted, at the version it reached.
@@ -236,11 +257,13 @@ abstract class ChangeRepository {
   });
 
   /// See [applyRelayedRetime]. No-op too when [activityId] is unknown here,
-  /// which would otherwise break the join row's foreign key.
+  /// which would otherwise break the join row's foreign key. What the block
+  /// [takes] is written with it.
   Future<bool> applyRelayedAssign({
     required String changeSyncId,
     required String activityId,
     required int version,
+    BlockOpening? takes,
   });
 
   /// Live join rows across all changes (change id -> activity id). Combined with
@@ -264,15 +287,23 @@ abstract class ChangeRepository {
   /// Not remove-then-add: on a single-activity block the remove would be refused
   /// by the empty-set guard, so the two steps are not interchangeable with the
   /// one operation. A no-op if [from] is not in the set, or [to] already is.
-  Future<void> replaceActivityInChange(String changeId, String from, String to);
+  Future<void> replaceActivityInChange(
+    String changeId,
+    String from,
+    String to, {
+    BlockOpening? takes,
+  });
 
   /// Replace a change's whole activity set with exactly `{activityId}`, leaving
   /// its [ActivityChanges.changedAt] alone.
   ///
   /// This is how an unnamed block is answered later: no new boundary, so the
   /// elapsed time — including the seconds spent deciding — stays with the block
-  /// and lands on the activity finally chosen.
-  Future<void> setChangeActivity(String changeId, String activityId);
+  /// and lands on the activity finally chosen. What the block [takes] on with
+  /// its name is the same write.
+  Future<void> setChangeActivity(String changeId, String activityId, {BlockOpening? takes});
+
+  Future<void> setOpening(String changeId, BlockOpening opening);
 
   Future<void> setComment(String changeId, String? comment);
 
@@ -290,4 +321,55 @@ abstract class ChangeRepository {
   Future<List<String>> activityIdsForChange(String changeId);
 
   Future<Map<String, List<String>>> activityIdsForChanges(List<String> changeIds);
+}
+
+const maxPlanNoteLength = 200;
+const maxRoutineSteps = 40;
+
+/// The plan: the lines of every day and the saved routines.
+abstract class PlanRepository {
+  /// Live non-tombstoned lines of every day, in order.
+  Stream<List<PlanLine>> watchLines();
+  Future<List<PlanLine>> loadLines();
+  Future<PlanLine?> lineById(String syncId);
+
+  /// Fires after every write to the lines or the routines.
+  Stream<void> planWrites();
+
+  /// Adds [steps] to [day] in front of [before], or at the end when null. With a
+  /// [routineName] they are one run of that routine.
+  Future<List<PlanLine>> addLines({
+    required String day,
+    required List<RoutineStep> steps,
+    PlanLine? before,
+    String? routineName,
+  });
+
+  Future<void> setLineMinutes(String id, int? minutes);
+  Future<void> setLineFixedTime(String id, int? startsAt);
+  Future<void> setLineNote(String id, String? note);
+
+  /// Moves [lines] to [day] in front of [before], or to its end when null,
+  /// keeping their order.
+  Future<void> moveLines(
+    List<PlanLine> lines, {
+    required String day,
+    PlanLine? before,
+    bool dropFixedTime = false,
+    bool leaveRoutine = false,
+  });
+
+  Future<void> dropLines(Iterable<String> ids);
+  Future<void> restoreLines(Iterable<String> ids);
+
+  /// Live non-tombstoned routines, name order.
+  Stream<List<Routine>> watchRoutines();
+  Future<Routine> createRoutine({required String name, List<RoutineStep> steps = const []});
+  Future<void> renameRoutine(String id, String name);
+  Future<void> changeRoutineSteps(
+    String id,
+    List<RoutineStep> Function(List<RoutineStep> steps) change,
+  );
+  Future<void> dropRoutine(String id);
+  Future<void> restoreRoutine(String id);
 }

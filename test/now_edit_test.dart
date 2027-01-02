@@ -71,9 +71,9 @@ void main() {
     final start = DateTime.now().subtract(const Duration(hours: 4));
     final db = await bootApp(tester, viewport: _phone, seed: (db) => _seedRunning(db, start));
 
-    // Two hours before the block opened is comfortably in the past, so the
-    // clamp cannot interfere with what is being asserted.
-    final target = start.subtract(const Duration(hours: 2));
+    // On the day the block opened, which is the day a typed time is read on, and
+    // in the past, so that the clamp cannot interfere.
+    final target = DateTime(start.year, start.month, start.day, 0, 1);
 
     await tester.tap(inScreen(NowScreen, find.textContaining('since ')));
     await settle(tester);
